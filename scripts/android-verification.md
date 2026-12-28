@@ -16,3 +16,8 @@ android-emulator-evidence from the workflow. Inspect logs and screenshots even
 when the process remains alive. This is not full UI integration or physical
 ARM device acceptance. Production/persistent personal Android signing remains
 separate and must use an appropriately protected, stable user-owned key.
+
+CI uses a separate Ubuntu 22.04 emulator runner. If access to /dev/kvm is not
+available, the action attempts software emulation with a longer boot timeout.
+The run records the acceleration mode. It must still pass the exact same
+install, foreground process and screenshot checks; a failed boot is a failure.

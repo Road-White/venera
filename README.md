@@ -1,5 +1,18 @@
-# Due to my limited time and energy, this project is no longer maintained. Feel free to fork it.
-# 由于本人精力有限, 此项目已停止维护, 欢迎fork
+# Venera 自用分支
+
+这是基于 [venera-app/venera](https://github.com/venera-app/venera) 的个人自用分支，沿用 [GPL-3.0](LICENSE)。
+
+## 社区补丁
+
+- 为 iOS 文件导出对话框传入预期文件名。 [haukuen/venera 原始提交](https://github.com/haukuen/venera/commit/281c4f3e2c879f87ba1f37262e469778f5203946)
+- 设置和同步 JSON 先写入临时文件，再替换原文件，降低写入中途退出导致配置损坏的风险。 [VeneraX 原始提交](https://github.com/Kyosee/VeneraX/commit/60161425c256fb9ac61ac1ebd3207f793b86c4ae)
+- 缓存清理失败后释放清理状态，允许后续重试。 [VeneraNext 原始提交](https://github.com/CyrilPeng/Venera-Next/commit/e4afac3ec223ec3aaba4c720a36df1d7121a7c3d)
+
+## 上游维护公告
+
+Due to my limited time and energy, this project is no longer maintained. Feel free to fork it.
+
+由于本人精力有限, 此项目已停止维护, 欢迎fork
 
 # venera
 [![flutter](https://img.shields.io/badge/flutter-3.41.4-blue)](https://flutter.dev/)

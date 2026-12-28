@@ -27,8 +27,9 @@ class Appdata with Init {
       var futures = <Future>[];
       var json = toJson();
       var data = jsonEncode(json);
-      var file = File(FilePath.join(App.dataPath, 'appdata.json'));
-      futures.add(file.writeAsString(data));
+      futures.add(
+        writeStringAtomic(FilePath.join(App.dataPath, 'appdata.json'), data),
+      );
 
       var disableSyncFields = json["settings"]["disableSyncFields"] as String;
       if (disableSyncFields.isNotEmpty) {
@@ -38,8 +39,12 @@ class Appdata with Init {
           json4sync["settings"].remove(field);
         }
         var data4sync = jsonEncode(json4sync);
-        var file4sync = File(FilePath.join(App.dataPath, 'syncdata.json'));
-        futures.add(file4sync.writeAsString(data4sync));
+        futures.add(
+          writeStringAtomic(
+            FilePath.join(App.dataPath, 'syncdata.json'),
+            data4sync,
+          ),
+        );
       }
 
       await Future.wait(futures);
@@ -121,8 +126,10 @@ class Appdata with Init {
     }
     _isSavingData = true;
     try {
-      var file = File(FilePath.join(App.dataPath, 'implicitData.json'));
-      await file.writeAsString(jsonEncode(implicitData));
+      await writeStringAtomic(
+        FilePath.join(App.dataPath, 'implicitData.json'),
+        jsonEncode(implicitData),
+      );
     } finally {
       _isSavingData = false;
     }

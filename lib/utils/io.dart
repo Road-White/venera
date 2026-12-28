@@ -33,6 +33,19 @@ class FilePath {
   }
 }
 
+/// Replaces a file only after its new contents have been written and flushed.
+Future<void> writeStringAtomic(String path, String content) async {
+  final target = File(path);
+  final staging = await target.parent.createTemp('.venera-write-');
+  try {
+    final pending = File(FilePath.join(staging.path, 'data'));
+    await pending.writeAsString(content, flush: true);
+    await pending.rename(target.path);
+  } finally {
+    await staging.deleteIgnoreError(recursive: true);
+  }
+}
+
 extension FileSystemEntityExt on FileSystemEntity {
   /// Get the base name of the file or directory.
   String get name {
@@ -344,7 +357,10 @@ Future<void> saveFile(
       file = File(cache);
     }
     if (App.isMobile) {
-      final params = SaveFileDialogParams(sourceFilePath: file!.path);
+      final params = SaveFileDialogParams(
+        sourceFilePath: file!.path,
+        fileName: App.isIOS ? filename : null,
+      );
       await FlutterFileDialog.saveFile(params: params);
     } else {
       final result = await file_selector.getSaveLocation(

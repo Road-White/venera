@@ -112,4 +112,54 @@ void main() {
     var item4 = await channel.pop();
     expect(item4, null);
   });
+
+  test('blocked producers preserve capacity and FIFO', () async {
+    final channel = Channel<int>(1);
+    await channel.push(1);
+
+    var thirdAccepted = false;
+    final second = channel.push(2);
+    final third = channel.push(3).then((_) => thirdAccepted = true);
+
+    expect(await channel.pop(), 1);
+    await second;
+    await Future<void>.delayed(Duration.zero);
+    expect(channel.currentSize, 1);
+    expect(thirdAccepted, isFalse);
+
+    expect(await channel.pop(), 2);
+    await third;
+    expect(channel.currentSize, 1);
+    expect(await channel.pop(), 3);
+    expect(channel.currentSize, 0);
+    channel.close();
+  });
+
+  test('close resolves blocked writers, drains accepted items, ignores new pushes',
+      () async {
+    final channel = Channel<int>(1);
+    await channel.push(1);
+    final blocked = channel.push(2);
+    channel.close();
+    channel.close();
+    await blocked;
+    await channel.push(3);
+    expect(channel.isClosed, isTrue);
+    expect(channel.currentSize, 1);
+    expect(await channel.pop(), 1);
+    expect(await channel.pop(), isNull);
+  });
+
+  test('idempotent close wakes all waiting readers', () async {
+    final channel = Channel<int>(2);
+    final readers = [channel.pop(), channel.pop(), channel.pop()];
+    channel.close();
+    channel.close();
+    expect(await Future.wait(readers), [null, null, null]);
+  });
+
+  test('rejects nonpositive capacity', () {
+    expect(() => Channel<int>(0), throwsArgumentError);
+    expect(() => Channel<int>(-1), throwsArgumentError);
+  });
 }

@@ -6,7 +6,11 @@ these descriptors in Novel sources via explicit local JSON import
 (see https://github.com/Road-White/venera/pull/4). Import remains offline.
 A reviewed active OPDS 2 descriptor can offer a one-time metadata preview
 only after explicit user confirmation of lawful access to that source.
-It does not follow links, fetch images, acquire books or execute plugins.
+Preview does not follow links, fetch images, automatically acquire books or
+execute plugins. An eligible same-origin, explicit open-access OPDS 2
+`text/plain` link can be imported into the local library with separate user
+confirmation of lawful access (UTF-8 TXT only, <=5 MiB, no credentials, redirects,
+paywalls or DRM bypass). No actual online source is enabled or tested here.
 OPDS 1 remains unsupported; active status alone never authorizes network access.
 Do not promote a source to active until its terms, rights and address have been
 actually reviewed. The current entry remains disabled.

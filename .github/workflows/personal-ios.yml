@@ -67,6 +67,16 @@ jobs:
           unzip -tq "$output"
           (cd dist && shasum -a 256 "$ipa" > "$ipa.sha256" && shasum -a 256 -c "$ipa.sha256")
           git rev-parse HEAD > dist/source-commit.txt
+          source_args=()
+          if grep -Fxq 'Signature=adhoc' dist/signing.txt; then
+            # Extract actual entitlements, not an assumed empty declaration.
+            codesign -d --entitlements :- "$app" > dist/entitlements.plist
+            source_args+=(--entitlements dist/entitlements.plist)
+          fi
+          python3 scripts/generate_altstore_source.py --ipa "$output" \
+            --repository "$GITHUB_REPOSITORY" --tag "$tag" \
+            --commit "$(cat dist/source-commit.txt)" --signing-report dist/signing.txt \
+            --output dist/altstore-source.json "${source_args[@]}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
@@ -92,7 +102,7 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
         run: |
           (cd dist && sha256sum --check ./*.sha256)
-          gh release create "$TAG" dist/*.ipa dist/*.sha256 \
+          gh release create "$TAG" dist/*.ipa dist/*.sha256 dist/altstore-source.json \
             --target "$GITHUB_SHA" \
             --title "Venera 自用版 $TAG (iOS)" \
-            --notes '下载 Assets 中的 IPA，在 AltStore Classic 的 My Apps 页面点击 + 导入，由 AltStore 使用你的 Apple 账户签名。'
+            --notes '下载 Assets 中的 IPA，在 AltStore Classic 的 My Apps 页面点击 + 导入，由 AltStore 使用你的 Apple 账户签名。AltStore Classic Sources 可添加本 Release 的 altstore-source.json 链接。'

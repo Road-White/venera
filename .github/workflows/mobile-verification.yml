@@ -95,6 +95,25 @@ jobs:
           flutter pub get
           flutter build ios --release --no-codesign --no-pub 2>&1 | tee ios-candidate/build.log
           bash scripts/package_ios_candidate.sh build/ios/iphoneos/Runner.app ios-candidate
+      - name: Verify AltStore source generation without publishing
+        shell: bash
+        run: |
+          app=build/ios/iphoneos/Runner.app
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Info.plist")
+          preview=$(mktemp -d)
+          trap 'rm -rf "$preview"' EXIT
+          tag="v${version}-personal.0"
+          cp "ios-candidate/Venera-${version}-iOS-unsigned-candidate.ipa" "$preview/Venera-${tag#v}-iOS.ipa"
+          source_args=()
+          if grep -Fxq 'Signature=adhoc' ios-candidate/signing.txt; then
+            codesign -d --entitlements :- "$app" > "$preview/entitlements.plist"
+            source_args+=(--entitlements "$preview/entitlements.plist")
+          fi
+          python3 scripts/generate_altstore_source.py --ipa "$preview/Venera-${tag#v}-iOS.ipa" \
+            --repository "$GITHUB_REPOSITORY" --tag "$tag" \
+            --commit "$(cat ios-candidate/source-commit.txt)" --signing-report ios-candidate/signing.txt \
+            --output "$preview/altstore-source.json" "${source_args[@]}"
+          echo "PASS: Classic source generated from the actual candidate; preview only, not published." | tee ios-candidate/source-validation.txt
       - name: Retain unsigned IPA candidate and evidence
         if: always()
         uses: actions/upload-artifact@v4

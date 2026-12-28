@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
-from novel_android_e2e import find_label, find_bounds
+from novel_android_e2e import find_label, find_bounds, catalog_fixture, select_download
 
 
 class AccessibilityTests(unittest.TestCase):
@@ -18,6 +19,23 @@ class AccessibilityTests(unittest.TestCase):
         node = ET.fromstring('<node bounds="[0,0][0,0]"/>')
         with self.assertRaises(AssertionError):
             find_bounds(node)
+
+    def test_catalog_fixture_is_disabled_and_has_no_credentials(self):
+        data = catalog_fixture("Test catalog", "fixture")
+        self.assertEqual(data["schemaVersion"], 1)
+        self.assertEqual(data["sources"][0]["status"], "disabled")
+        self.assertEqual(data["sources"][0]["checkMode"], "manual")
+        self.assertEqual(data["sources"][0]["catalogUrl"], "https://example.org/catalog")
+
+    @patch("novel_android_e2e.tap")
+    @patch("novel_android_e2e.tap_label")
+    @patch("novel_android_e2e.wait_label")
+    def test_picker_fallback(self, wait, tap_label, tap):
+        node = ET.fromstring('<node text="fixture.json" bounds="[0,0][10,10]"/>')
+        wait.side_effect = [None, node]
+        select_download(None, "picker", "fixture.json")
+        self.assertEqual(tap_label.call_count, 2)
+        tap.assert_called_once_with(node)
 
 
 if __name__ == "__main__":

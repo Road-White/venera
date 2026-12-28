@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Black-box test of the real release APK on the isolated API35 AVD."""
+import json
 import pathlib
 import re
 import subprocess
@@ -72,6 +73,67 @@ def tap_label(out, step, *labels):
     tap(node)
 
 
+def select_download(out, prefix, filename):
+    file_node = wait_label(out, prefix + "-recent", filename, timeout=10, optional=True)
+    if file_node is None:
+        tap_label(out, prefix + "-roots", "Show roots", "Open navigation drawer", "Open from")
+        tap_label(out, prefix + "-downloads", "Downloads")
+        file_node = wait_label(out, prefix + "-file", filename)
+    tap(file_node)
+
+
+def catalog_fixture(name, key):
+    return {
+        "schemaVersion": 1,
+        "sources": [{
+            "key": key, "name": name, "version": "1.0.0",
+            "catalogUrl": "https://example.org/catalog", "format": "opds1",
+            "rightsUrl": "https://example.org/terms", "status": "disabled",
+            "checkMode": "manual", "lastReviewed": "2025-01-01",
+        }],
+    }
+
+
+def push_catalog(out, filename, name, key):
+    fixture = out / filename
+    fixture.write_text(json.dumps(catalog_fixture(name, key)), encoding="utf-8")
+    adb("push", str(fixture), f"/sdcard/Download/{filename}")
+
+
+def run_catalog_test(out):
+    # A local descriptor points to a reserved documentation hostname. No
+    # network request is required or allowed by the offline UI.
+    push_catalog(out, "venera_ci_catalog.json", "CI offline catalog", "ci_catalog")
+    push_catalog(out, "venera_ci_replacement.json", "CI cancelled catalog", "ci_cancelled")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tap_label(out, "15-source-page", "Novel sources")
+    tap_label(out, "16-source-import", "Import source JSON")
+    select_download(out, "17-catalog-picker", "venera_ci_catalog.json")
+    wait_label(out, "18-confirm-dialog", "Replace source catalog?")
+    tap_label(out, "19-confirm", "Import")
+    wait_label(out, "20-imported", "CI offline catalog")
+    wait_label(out, "21-disabled", "Disabled")
+    shot(out, "catalog-imported")
+    tap_label(out, "22-replacement", "Import source JSON")
+    select_download(out, "23-replacement-picker", "venera_ci_replacement.json")
+    wait_label(out, "24-replacement-dialog", "Replace source catalog?")
+    tap_label(out, "25-cancel", "Cancel")
+    wait_label(out, "26-cancel-preserved", "CI offline catalog")
+    if find_label(dump(out, "27-no-replacement"), ["CI cancelled catalog"]) is not None:
+        raise AssertionError("Cancelled descriptor was applied")
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    tap_label(out, "28-catalog-relaunch", "Novel library")
+    tap_label(out, "29-reopen-catalog", "Novel sources")
+    wait_label(out, "30-restored-catalog", "CI offline catalog")
+    wait_label(out, "31-restored-disabled", "Disabled")
+    shot(out, "catalog-restored")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tap_label(out, "32-book-still-present", "venera_ci_novel")
+    wait_label(out, "33-progress-still-present", "2 / 2")
+    shot(out, "catalog-and-book-preserved")
+
+
 def run(out):
     if adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1":
         raise AssertionError("Refusing to test a non-emulator device")
@@ -84,12 +146,7 @@ def run(out):
     tap_label(out, "01-home", "Novel library")
     wait_label(out, "02-library", "Novel library")
     tap_label(out, "03-import", "Import TXT")
-    file_node = wait_label(out, "04-picker-recent", "venera_ci_novel.txt", timeout=10, optional=True)
-    if file_node is None:
-        tap_label(out, "05-open-roots", "Show roots", "Open navigation drawer", "Open from")
-        tap_label(out, "06-downloads", "Downloads")
-        file_node = wait_label(out, "07-novel-file", "venera_ci_novel.txt")
-    tap(file_node)
+    select_download(out, "04-picker", "venera_ci_novel.txt")
     tap_label(out, "08-imported-book", "venera_ci_novel")
     wait_label(out, "09-reader-page-one", "1 / 2")
     shot(out, "reader-page-one")
@@ -103,8 +160,11 @@ def run(out):
     tap_label(out, "13-reloaded-book", "venera_ci_novel")
     wait_label(out, "14-restored-page", "2 / 2")
     shot(out, "reader-restored-page")
+    run_catalog_test(out)
     (out / "result.txt").write_text(
-        "PASS: real file picker import, two text pages, next page, cold relaunch and restored page.\n"
+        "PASS: real TXT import, page navigation and cold restoration; "
+        "real JSON import, disabled descriptor, cancelled replacement, "
+        "cold catalog restoration and unchanged book progress.\n"
     )
     print((out / "result.txt").read_text(), end="")
 

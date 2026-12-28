@@ -5,6 +5,17 @@ on:
   push:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: Standard macOS hosted runner for simulator and IPA verification
+        type: choice
+        required: true
+        default: macos-26-intel
+        options:
+          - macos-26-intel
+          - macos-15-intel
+          - macos-15
+          - macos-26
 
 permissions:
   contents: read
@@ -31,7 +42,7 @@ jobs:
       - run: python3 -m unittest discover -s scripts -p 'test_select_ios_simulator.py'
 
   ios-simulator:
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +52,7 @@ jobs:
         with:
           channel: stable
           flutter-version-file: pubspec.yaml
-          architecture: arm64
+          architecture: ${{ runner.arch == 'X64' && 'x64' || 'arm64' }}
       - name: Record toolchain and build simulator app
         id: simulator-build
         shell: bash

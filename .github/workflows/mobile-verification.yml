@@ -1,0 +1,63 @@
+name: Mobile verification
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flutter-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+          architecture: x64
+      - run: flutter pub get
+      - run: flutter test --reporter expanded
+      - run: python3 -m unittest discover -s scripts -p 'test_select_ios_simulator.py'
+
+  ios-simulator:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+          architecture: arm64
+      - name: Record toolchain and build simulator app
+        shell: bash
+        run: |
+          mkdir -p mobile-test-output
+          git rev-parse HEAD | tee mobile-test-output/source-commit.txt
+          { xcodebuild -version; flutter --version; uname -m; pod --version; } | tee mobile-test-output/toolchain.txt
+          flutter pub get
+          flutter build ios --simulator --debug --no-codesign --no-pub 2>&1 | tee mobile-test-output/build.log
+      - name: Install and launch on an iPhone simulator
+        shell: bash
+        run: bash scripts/ios_simulator_smoke.sh build/ios/iphonesimulator/Runner.app mobile-test-output
+      - name: Retain simulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-evidence
+          path: mobile-test-output/
+          if-no-files-found: warn
+          retention-days: 14

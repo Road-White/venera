@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Black-box test of the real release APK on the isolated API35 AVD."""
+import datetime
 import json
 import pathlib
 import re
@@ -41,16 +42,52 @@ def find_bounds(node):
     return str((x1 + x2) // 2), str((y1 + y2) // 2)
 
 
-def wait_label(out, step, *labels, timeout=50, optional=False):
+def launcher_anr_close_button(tree):
+    """Recognize only the specific Android OS Pixel Launcher ANR dialog."""
+    title = find_label(tree, ["Pixel Launcher isn't responding"])
+    button = find_label(tree, ["Close app"])
+    if (title is not None and title.get("package") == "android"
+            and title.get("resource-id") == "android:id/alertTitle"
+            and button is not None and button.get("package") == "android"
+            and button.get("resource-id") == "android:id/aerr_close"):
+        return button
+    return None
+
+
+def wait_label(out, step, *labels, timeout=50, optional=False, recover_launcher=False):
+    recovered_pid = None
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             tree = dump(out, step)
-            node = find_label(tree, labels)
-            if node is not None:
-                return node
         except (subprocess.SubprocessError, ET.ParseError):
-            pass
+            time.sleep(1)
+            continue
+        node = find_label(tree, labels)
+        if node is not None:
+            if recovered_pid is not None and adb("shell", "pidof", PACKAGE).strip() != recovered_pid:
+                raise AssertionError("Venera PID changed after launcher recovery")
+            return node
+        # The disposable AVD sometimes shows a system launcher ANR over the
+        # already-running app. Never dismiss app ANRs or generic dialogs.
+        button = launcher_anr_close_button(tree) if recover_launcher and recovered_pid is None else None
+        if button is not None:
+            log = adb("logcat", "-d", "-v", "threadtime", timeout=60)
+            if b"ANR in com.google.android.apps.nexuslauncher" not in log:
+                raise AssertionError("Launcher ANR dialog lacks matching system log")
+            if b"ANR in " + PACKAGE.encode() in log:
+                raise AssertionError("Venera ANR must not be dismissed")
+            recovered_pid = adb("shell", "pidof", PACKAGE).strip()
+            if not recovered_pid:
+                raise AssertionError("Venera process not present")
+            shot(out, "launcher-anr-before-dismiss")
+            (out / "launcher-anr.xml").write_bytes(ET.tostring(tree))
+            (out / "launcher-anr-logcat.txt").write_bytes(log)
+            tap(button)
+            time.sleep(2)
+            if adb("shell", "pidof", PACKAGE).strip() != recovered_pid:
+                raise AssertionError("Venera PID changed during launcher recovery")
+            print("Recorded and dismissed unrelated Pixel Launcher ANR; Venera PID unchanged.")
         time.sleep(1)
     if optional:
         return None
@@ -82,21 +119,21 @@ def select_download(out, prefix, filename):
     tap(file_node)
 
 
-def catalog_fixture(name, key):
+def catalog_fixture(name, key, active=False):
     return {
         "schemaVersion": 1,
         "sources": [{
             "key": key, "name": name, "version": "1.0.0",
-            "catalogUrl": "https://example.org/catalog", "format": "opds1",
-            "rightsUrl": "https://example.org/terms", "status": "disabled",
-            "checkMode": "manual", "lastReviewed": "2025-01-01",
+            "catalogUrl": "https://example.org/catalog", "format": "opds2" if active else "opds1",
+            "rightsUrl": "https://example.org/terms", "status": "active" if active else "disabled",
+            "checkMode": "manual", "lastReviewed": str(datetime.date.today() - datetime.timedelta(days=1)) if active else "2025-01-01",
         }],
     }
 
 
-def push_catalog(out, filename, name, key):
+def push_catalog(out, filename, name, key, active=False):
     fixture = out / filename
-    fixture.write_text(json.dumps(catalog_fixture(name, key)), encoding="utf-8")
+    fixture.write_text(json.dumps(catalog_fixture(name, key, active)), encoding="utf-8")
     adb("push", str(fixture), f"/sdcard/Download/{filename}")
 
 
@@ -132,6 +169,31 @@ def run_catalog_test(out):
     tap_label(out, "32-book-still-present", "venera_ci_novel")
     wait_label(out, "33-progress-still-present", "2 / 2")
     shot(out, "catalog-and-book-preserved")
+    # Reviewed synthetic descriptor offers preview; cancelling must not fetch.
+    push_catalog(out, "venera_ci_active.json", "CI reviewed catalog", "ci_active", active=True)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tap_label(out, "34-active-source-page", "Novel sources")
+    tap_label(out, "35-active-import", "Import source JSON")
+    select_download(out, "36-active-picker", "venera_ci_active.json")
+    tap_label(out, "37-active-confirm", "Import")
+    wait_label(out, "38-active-loaded", "CI reviewed catalog")
+    tap_label(out, "39-preview-button", "Preview metadata")
+    wait_label(out, "40-preview-consent", "Preview OPDS catalog?")
+    shot(out, "preview-consent")
+    tap_label(out, "41-preview-cancel", "Cancel")
+    wait_label(out, "42-preview-cancelled", "CI reviewed catalog")
+    shot(out, "preview-cancelled")
+
+
+def verify_app_log(data):
+    text = data.decode("utf-8", errors="replace")
+    if f"ANR in {PACKAGE}" in text:
+        raise AssertionError("Venera ANR in logcat")
+    if re.search(r"FATAL EXCEPTION[^\n]*\n(?:[^\n]*\n){0,2}[^\n]*Process: " +
+                 re.escape(PACKAGE) + r"(?:,|:|\s)", text):
+        raise AssertionError("Venera fatal exception in logcat")
+    if re.search(r"E flutter[^\n]*Unhandled Exception", text):
+        raise AssertionError("Unhandled Flutter exception in logcat")
 
 
 def run(out):
@@ -143,7 +205,7 @@ def run(out):
                        "\nVenera CI second page.\n" + "B" * 20, encoding="utf-8")
     adb("shell", "mkdir", "-p", "/sdcard/Download")
     adb("push", str(fixture), "/sdcard/Download/venera_ci_novel.txt")
-    tap_label(out, "01-home", "Novel library")
+    tap(wait_label(out, "01-home", "Novel library", recover_launcher=True))
     wait_label(out, "02-library", "Novel library")
     tap_label(out, "03-import", "Import TXT")
     select_download(out, "04-picker", "venera_ci_novel.txt")
@@ -161,10 +223,13 @@ def run(out):
     wait_label(out, "14-restored-page", "2 / 2")
     shot(out, "reader-restored-page")
     run_catalog_test(out)
+    log = adb("logcat", "-d", "-v", "threadtime", timeout=60)
+    (out / "logcat.txt").write_bytes(log)
+    verify_app_log(log)
     (out / "result.txt").write_text(
         "PASS: real TXT import, page navigation and cold restoration; "
         "real JSON import, disabled descriptor, cancelled replacement, "
-        "cold catalog restoration and unchanged book progress.\n"
+        "cold catalog restoration, unchanged book progress and preview consent cancellation.\n"
     )
     print((out / "result.txt").read_text(), end="")
 

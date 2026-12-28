@@ -1,7 +1,8 @@
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
-from novel_android_e2e import find_label, find_bounds, catalog_fixture, select_download
+from novel_android_e2e import (find_label, find_bounds, catalog_fixture, select_download,
+                               launcher_anr_close_button, verify_app_log)
 
 
 class AccessibilityTests(unittest.TestCase):
@@ -36,6 +37,31 @@ class AccessibilityTests(unittest.TestCase):
         select_download(None, "picker", "fixture.json")
         self.assertEqual(tap_label.call_count, 2)
         tap.assert_called_once_with(node)
+
+    def test_launcher_anr_is_narrowly_recognized(self):
+        tree = ET.fromstring('<hierarchy><node package="android" resource-id="android:id/alertTitle" text="Pixel Launcher isn\'t responding"/><node package="android" resource-id="android:id/aerr_close" text="Close app"/></hierarchy>')
+        self.assertIsNotNone(launcher_anr_close_button(tree))
+        tree[0].set("text", "Venera isn't responding")
+        self.assertIsNone(launcher_anr_close_button(tree))
+        tree[0].set("text", "Pixel Launcher isn't responding")
+        tree[0].set("package", "com.github.wgh136.venera")
+        self.assertIsNone(launcher_anr_close_button(tree))
+
+    def test_log_gate_masks_no_app_crash(self):
+        verify_app_log(b"ANR in com.google.android.apps.nexuslauncher")
+        for data in [
+            b"ANR in com.github.wgh136.venera",
+            b"FATAL EXCEPTION: main\nProcess: com.github.wgh136.venera, PID: 123",
+            b"E flutter: Unhandled Exception",
+        ]:
+            with self.assertRaises(AssertionError):
+                verify_app_log(data)
+
+    def test_active_catalog_fixture_requires_review(self):
+        entry = catalog_fixture("Test", "fixture", active=True)["sources"][0]
+        self.assertEqual(entry["status"], "active")
+        self.assertEqual(entry["format"], "opds2")
+        self.assertEqual(entry["checkMode"], "manual")
 
 
 if __name__ == "__main__":

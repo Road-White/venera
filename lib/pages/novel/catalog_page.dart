@@ -7,8 +7,10 @@ String _label(BuildContext context, String en, String zh) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
 class NovelCatalogPage extends StatefulWidget {
-  const NovelCatalogPage({super.key, required this.store});
+  const NovelCatalogPage({super.key, required this.store, this.previewLoader});
   final NovelCatalogStore store;
+  // Invoked only after the explicit confirmation dialog; injectable for tests.
+  final Future<OpdsPreview> Function(NovelSourceDescriptor source)? previewLoader;
 
   @override
   State<NovelCatalogPage> createState() => _NovelCatalogPageState();
@@ -99,7 +101,10 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
     if (!mounted || confirmed != true) return;
     setState(() => _busy = true);
     try {
-      final preview = await previewOpds(source, consent: true);
+      final loader = widget.previewLoader;
+      final preview = loader == null
+          ? await previewOpds(source, consent: true)
+          : await loader(source);
       if (!mounted) return;
       await Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (context) => Scaffold(

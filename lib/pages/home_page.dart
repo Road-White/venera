@@ -1,3 +1,5 @@
+import 'dart:io' show Directory;
+
 import 'package:flutter/material.dart';
 import 'package:sliver_tools/sliver_tools.dart';
 import 'package:url_launcher/url_launcher_string.dart';
@@ -9,6 +11,7 @@ import 'package:venera/foundation/favorites.dart';
 import 'package:venera/foundation/history.dart';
 import 'package:venera/foundation/local.dart';
 import 'package:venera/foundation/log.dart';
+import 'package:venera/foundation/novel/store.dart';
 import 'package:venera/pages/comic_details_page/comic_page.dart';
 import 'package:venera/pages/comic_source_page.dart';
 import 'package:venera/pages/downloading_page.dart';
@@ -22,6 +25,7 @@ import 'package:venera/utils/tags_translation.dart';
 import 'package:venera/utils/translations.dart';
 
 import 'local_comics_page.dart';
+import 'novel/novel_page.dart';
 
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
@@ -35,6 +39,20 @@ class HomePage extends StatelessWidget {
         const _SyncDataWidget(),
         const _History(),
         const _Local(),
+        SliverToBoxAdapter(
+          child: Card(
+            margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            child: ListTile(
+              leading: const Icon(Icons.menu_book),
+              title: Text(Localizations.localeOf(context).languageCode == 'zh'
+                  ? '小说书架' : 'Novel library'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => context.to(() => NovelLibraryPage(
+                store: NovelStore(Directory('${App.dataPath}/novels')),
+              )),
+            ),
+          ),
+        ),
         const FollowUpdatesWidget(),
         const _ComicSourceWidget(),
         const ImageFavorites(),

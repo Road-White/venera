@@ -1,9 +1,15 @@
 # Venera novel source configuration
 
 Independent repository starter for the new novel module. This is a versioned
-catalog descriptor, not a Venera comic-source JS index. The novel MVP accepts these descriptors in Novel sources via explicit local
-JSON import (see Venera PR #4). It displays catalog metadata offline; the OPDS
-network client is not implemented, so active status is not network consent.
+catalog descriptor, not a Venera comic-source JS index. The novel MVP accepts
+these descriptors in Novel sources via explicit local JSON import
+(see https://github.com/Road-White/venera/pull/4). Import remains offline.
+A reviewed active OPDS 2 descriptor can offer a one-time metadata preview
+only after explicit user confirmation of lawful access to that source.
+It does not follow links, fetch images, acquire books or execute plugins.
+OPDS 1 remains unsupported; active status alone never authorizes network access.
+Do not promote a source to active until its terms, rights and address have been
+actually reviewed. The current entry remains disabled.
 
 Project Gutenberg documents an OPDS 1 feed at the address recorded in index.json
 and plans to discontinue XML OPDS in 2027. Its entry is disabled pending client

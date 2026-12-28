@@ -22,3 +22,18 @@ class CatalogTests(unittest.TestCase):
         for entry in (dict(FIXTURE,lastReviewed="2025-01-01"),dict(FIXTURE,checkMode="head")):
             with self.assertRaises(ValueError):
                 validate({"schemaVersion":1,"sources":[entry]},TODAY)
+
+    def test_client_limits_and_unsafe_urls(self):
+        for entry in (dict(FIXTURE, token="secret"),
+                      dict(FIXTURE, catalogUrl="https://example.org/feed?token=secret"),
+                      dict(FIXTURE, catalogUrl="https://host.local/feed"),
+                      dict(FIXTURE, catalogUrl="https://127.0.0.1/feed"),
+                      dict(FIXTURE, catalogUrl="https://example.org:123/feed"),
+                      dict(FIXTURE, lastReviewed="20260228"),
+                      dict(FIXTURE, name="x"*201)):
+            with self.assertRaises(ValueError):
+                validate({"schemaVersion":1,"sources":[entry]},TODAY)
+        with self.assertRaises(ValueError):
+            validate({"schemaVersion":True,"sources":[]},TODAY)
+        with self.assertRaises(ValueError):
+            validate({"schemaVersion":1,"sources":[dict(FIXTURE,key=f"k{i}") for i in range(201)]},TODAY)

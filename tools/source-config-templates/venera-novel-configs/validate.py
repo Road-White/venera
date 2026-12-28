@@ -2,21 +2,32 @@ import datetime as dt
 import json
 import pathlib
 import re
-import sys
 import urllib.parse
 
 KEY = re.compile(r"^[a-zA-Z][a-zA-Z0-9_]*$")
-VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+VERSION = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 MAX_REVIEW_DAYS = 90
+MAX_BYTES = 256 * 1024
+DNS_LABEL = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
+FIELDS = {"key", "name", "version", "catalogUrl", "format", "rightsUrl", "status", "checkMode", "lastReviewed"}
+
+
+def bounded_text(value, limit):
+    return (isinstance(value, str) and 0 < len(value.encode('utf-16-le')) // 2 <= limit
+            and value == value.strip() and not re.search(r'[\x00-\x1f\x7f]', value))
 
 
 def https_url(value):
-    if not isinstance(value, str):
-        raise ValueError("URL must be a string")
+    if not bounded_text(value, 2048) or re.search(r"\s|\\", value):
+        raise ValueError("Invalid URL")
     u = urllib.parse.urlsplit(value)
-    if u.scheme != "https" or not u.hostname or u.username or u.password or u.fragment:
-        raise ValueError("Use HTTPS without credentials or fragment")
-    if u.port not in (None, 443) or u.hostname in ("localhost", "127.0.0.1", "::1") or "." not in u.hostname:
+    if u.scheme != "https" or not u.hostname or "@" in u.netloc or "#" in value or "?" in value:
+        raise ValueError("Use HTTPS without credentials, query or fragment")
+    labels = u.hostname.split(".")
+    if (u.port not in (None, 443) or len(labels) < 2
+            or not all(DNS_LABEL.fullmatch(label) for label in labels)
+            or not re.search(r"[a-zA-Z]", labels[-1])
+            or labels[-1] in ("localhost", "local", "internal", "test", "invalid")):
         raise ValueError("Use a public HTTPS host")
     import ipaddress
     try:
@@ -29,17 +40,21 @@ def https_url(value):
 
 
 def common_entry(entry, seen, today):
+    if not isinstance(entry, dict) or set(entry) != FIELDS:
+        raise ValueError("Invalid descriptor fields")
     key = entry.get("key", "")
-    if not isinstance(key, str) or not KEY.fullmatch(key) or key in seen:
+    if not bounded_text(key, 80) or not KEY.fullmatch(key) or key in seen:
         raise ValueError("Invalid or duplicate source key")
     seen.add(key)
-    if not isinstance(entry.get("name"), str) or not entry["name"].strip():
+    if not bounded_text(entry.get("name"), 200):
         raise ValueError("Source name is required")
-    if not isinstance(entry.get("version"), str) or not VERSION.fullmatch(entry["version"]):
+    if not bounded_text(entry.get("version"), 40) or not VERSION.fullmatch(entry["version"]):
         raise ValueError("Version must be X.Y.Z")
     https_url(entry["rightsUrl"])
     if entry.get("status") not in ("active", "disabled"):
         raise ValueError("Invalid status")
+    if not isinstance(entry["lastReviewed"], str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", entry["lastReviewed"]):
+        raise ValueError("Invalid review date")
     reviewed = dt.date.fromisoformat(entry["lastReviewed"])
     if reviewed > today:
         raise ValueError("Review date cannot be in the future")
@@ -47,7 +62,9 @@ def common_entry(entry, seen, today):
         raise ValueError("Active source needs manual rights/address re-review")
 
 def validate(catalog, today):
-    if catalog.get("schemaVersion") != 1 or not isinstance(catalog.get("sources"), list):
+    if (not isinstance(catalog, dict) or set(catalog) != {"schemaVersion", "sources"}
+            or type(catalog.get("schemaVersion")) is not int or catalog["schemaVersion"] != 1
+            or not isinstance(catalog.get("sources"), list) or len(catalog["sources"]) > 200):
         raise ValueError("Invalid catalog schema version or sources")
     seen = set()
     for entry in catalog["sources"]:
@@ -62,4 +79,7 @@ def validate(catalog, today):
 
 if __name__ == "__main__":
     root = pathlib.Path(__file__).resolve().parent
-    validate(json.loads((root / "index.json").read_text(encoding="utf-8")), dt.date.today())
+    raw = (root / "index.json").read_bytes()
+    if len(raw) > MAX_BYTES:
+        raise ValueError("Catalog exceeds 256 KiB")
+    validate(json.loads(raw.decode("utf-8")), dt.date.today())

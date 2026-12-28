@@ -1,0 +1,78 @@
+name: Publish personal iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 35
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+          architecture: arm64
+      - name: Select Xcode and build for iPhone
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+        run: |
+          xcodebuild -version
+          flutter pub get
+          flutter build ios --release --no-codesign --no-pub
+      - name: Package and verify IPA
+        id: package
+        run: |
+          app=build/ios/iphoneos/Runner.app
+          plist="$app/Info.plist"
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
+          platform=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$plist")
+          test "$platform" = iPhoneOS
+          lipo -verify_arch arm64 "$app/$executable"
+          tag="v${version}-personal.${GITHUB_RUN_NUMBER}"
+          stage=$(mktemp -d)
+          mkdir -p "$stage/Payload" "$PWD/dist"
+          ditto "$app" "$stage/Payload/Runner.app"
+          ipa="Venera-${tag#v}-iOS.ipa"
+          output="$PWD/dist/$ipa"
+          (cd "$stage" && /usr/bin/zip -qry "$output" Payload)
+          unzip -tq "$output"
+          (cd dist && shasum -a 256 "$ipa" > "$ipa.sha256")
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: personal-ios-ipa
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.ref_name == github.event.repository.default_branch
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: personal-ios-ipa
+          path: dist
+      - name: Publish release with IPA and SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          (cd dist && sha256sum --check ./*.sha256)
+          gh release create "$TAG" dist/*.ipa dist/*.sha256 \
+            --target "$GITHUB_SHA" \
+            --title "Venera 自用版 $TAG (iOS)" \
+            --notes '下载 Assets 中的 IPA，在 AltStore Classic 的 My Apps 页面点击 + 导入，由 AltStore 使用你的 Apple 账户签名。'

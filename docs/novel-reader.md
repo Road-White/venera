@@ -16,8 +16,9 @@ favorites, stable logical text pages, previous/next, text search, selectable
 text, scalable font and progress persisted atomically in separate metadata.
 A local source catalog page now imports schema-version-1 descriptor JSON and
 shows source name, OPDS version, review date, catalog and terms URLs. It does
-not activate or contact a catalog. No network access or remote plugin execution
-is introduced.
+not activate or contact a catalog during import. A separate one-time, explicit
+OPDS 2 metadata preview is available for reviewed active sources; no remote
+plugin execution or book acquisition is introduced.
 
 Limitations: logical pages are bounded text chunks, not typeset pagination or
 chapter detection; no EPUB, external source content, remote catalog search, cloud sync,
@@ -39,6 +40,22 @@ review limit reject malformed input. For schema 1, URLs are HTTPS DNS names
 without credentials, query strings, fragments or nonstandard ports. Configs
 are stored atomically in a separate `catalog/index.json` below the novel data
 directory. Invalid re-imports leave the previous catalog unchanged. Disabled
-sources remain disabled; even active entries are descriptive/offline only.
-Future network clients require separate explicit consent, rights and protocol
-validation, network bounds, and redirect/DNS safety checks.
+sources remain disabled, and active entries alone do not permit networking.
+
+## OPDS 2 one-page metadata preview
+
+Only a reviewed `active` source in `opds2` format offers the preview action.
+The user must confirm lawful access to the specific catalog address each time.
+The app makes one HTTPS GET for `application/opds+json`; it rejects redirects,
+credentials, alternate ports, compression, proxy use and private/special-use
+IPv4 addresses. It connects to the checked DNS address while retaining the
+original HTTPS origin and normal certificate validation. IPv6-only sources
+are not supported. The transfer has a 15-second limit and a 2 MiB byte cap.
+The parser displays titles and authors from up to 200 publications, including
+groups, following the [OPDS 2 specification](https://specs.opds.io/opds-2.0).
+It ignores all links, images, acquisition, navigation, HTML and executable data.
+No automatic requests, authentication, acquisition, downloads or remote search
+are implemented. The supplied Project Gutenberg OPDS 1 source remains disabled.
+Tests use original synthetic data and injected fetchers; no actual catalog is
+contacted in CI. Live catalog interoperability still requires an authorized
+active OPDS 2 source and explicit user confirmation.

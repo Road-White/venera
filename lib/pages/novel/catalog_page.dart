@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:venera/foundation/novel/catalog.dart';
+import 'package:venera/foundation/novel/opds_preview.dart';
 import 'package:venera/utils/io.dart';
 
 String _label(BuildContext context, String en, String zh) =>
@@ -75,6 +76,62 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
     }
   }
 
+  Future<void> _preview(NovelSourceDescriptor source) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(_label(context, 'Preview OPDS catalog?', '预览 OPDS 目录？')),
+        content: Text(_label(context,
+          'Only continue if you are allowed to access this catalog under its terms. One HTTPS request will retrieve titles and authors from:\n${source.catalogUrl}\nNo books, images, or other links will be downloaded.',
+          '请仅在符合来源使用条款且获准访问时继续。将向以下地址发送一次 HTTPS 请求获取书名、作者：\n${source.catalogUrl}\n不会下载书籍、图片或其他链接。')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(_label(context, 'Cancel', '取消')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(_label(context, 'Preview once', '仅预览一次')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => _busy = true);
+    try {
+      final preview = await previewOpds(source, consent: true);
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (context) => Scaffold(
+          appBar: AppBar(title: Text(source.name)),
+          body: ListView(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(_label(context,
+                  'Metadata preview only. No books or links have been downloaded.',
+                  '仅显示目录元数据，未下载书籍或链接。')),
+              ),
+              if (preview.truncated)
+                Text(_label(context, 'Results limited to the first 200 publications.', '最多显示前 200 项。')),
+              if (preview.publications.isEmpty)
+                Text(_label(context, 'No publications in this feed page.', '此目录页无书籍条目。')),
+              for (final book in preview.publications)
+                ListTile(title: Text(book.title),
+                  subtitle: book.authors.isEmpty ? null : Text(book.authors.join(', '))),
+            ],
+          ),
+        ),
+      ));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$error')),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -91,8 +148,8 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
       padding: const EdgeInsets.all(12),
       children: [
         Text(_label(context,
-          'Local descriptors only. Active status means a catalog review is recorded, not that network access is enabled. No remote requests are made.',
-          '仅保存本地来源配置。active 表示目录已复核，不代表已启用联网。不会向任何来源发送请求。')),
+          'Importing descriptors does not connect to any source. Reviewed OPDS 2 sources can be previewed once after confirmation.',
+          '导入配置不会连接任何来源。已复核的 OPDS 2 来源可以在确认后仅预览一次。')),
         if (_busy) const LinearProgressIndicator(),
         if (_error != null) Text(_error!),
         if (!_busy && _error == null && _sources.isEmpty)
@@ -108,12 +165,17 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
                   Text('${source.key} · ${source.format} · v${source.version}'),
                   Text(source.status == 'disabled'
                     ? _label(context, 'Disabled', '已禁用')
-                    : _label(context, 'Reviewed (offline)', '已复核（离线）')),
+                    : _label(context, 'Reviewed', '已复核')),
                   Text('${_label(context, "Review date", "复核日期")}: ${source.lastReviewed}'),
                   Text(_label(context, 'Catalog URL', '目录地址')),
                   SelectableText(source.catalogUrl.toString()),
                   Text(_label(context, 'Rights and terms', '授权及条款')),
                   SelectableText(source.rightsUrl.toString()),
+                  if (source.status == 'active' && source.format == 'opds2')
+                    TextButton(
+                      onPressed: _busy ? null : () => _preview(source),
+                      child: Text(_label(context, 'Preview metadata', '预览目录元数据')),
+                    ),
                 ],
               ),
             ),

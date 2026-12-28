@@ -31,8 +31,8 @@ jobs:
       - run: python3 -m unittest discover -s scripts -p 'test_select_ios_simulator.py'
 
   ios-simulator:
-    runs-on: macos-26
-    timeout-minutes: 45
+    runs-on: macos-15
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,6 +43,7 @@ jobs:
           flutter-version-file: pubspec.yaml
           architecture: arm64
       - name: Record toolchain and build simulator app
+        id: simulator-build
         shell: bash
         run: |
           mkdir -p mobile-test-output
@@ -59,5 +60,23 @@ jobs:
         with:
           name: ios-simulator-evidence
           path: mobile-test-output/
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Build unsigned iPhoneOS IPA candidate
+        if: always() && steps.simulator-build.outcome != 'skipped'
+        shell: bash
+        run: |
+          mkdir -p ios-candidate
+          git rev-parse HEAD > ios-candidate/source-commit.txt
+          xcodebuild -version > ios-candidate/xcode-version.txt
+          flutter pub get
+          flutter build ios --release --no-codesign --no-pub 2>&1 | tee ios-candidate/build.log
+          bash scripts/package_ios_candidate.sh build/ios/iphoneos/Runner.app ios-candidate
+      - name: Retain unsigned IPA candidate and evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: personal-ios-candidate
+          path: ios-candidate/
           if-no-files-found: warn
           retention-days: 14

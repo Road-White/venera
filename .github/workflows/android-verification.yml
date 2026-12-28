@@ -1,0 +1,93 @@
+name: Android APK verification
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-apks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+          architecture: x64
+      - name: Record environment and build test-signed release APKs
+        shell: bash
+        run: |
+          mkdir -p android-test-apks
+          git rev-parse HEAD | tee android-test-apks/source-commit.txt
+          { java -version; flutter --version; uname -m; } 2>&1 | tee android-test-apks/toolchain.txt
+          bash scripts/build_android_test_apks.sh 2>&1 | tee android-test-apks/build.log
+      - name: Archive verified APKs and metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-apks
+          path: android-test-apks/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Archive failed build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-failure
+          path: android-test-apks/
+          if-no-files-found: warn
+          retention-days: 14
+
+  emulator-smoke:
+    needs: build-test-apks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-test-apks
+          path: android-test-apks
+      - name: Verify download
+        run: (cd android-test-apks && sha256sum --check SHA256SUMS)
+      - name: Enable KVM on disposable hosted runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Install, launch and observe release APK
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          avd-name: venera-ci-test
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash scripts/android_emulator_smoke.sh android-test-apks android-test-output
+      - name: Archive emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-emulator-evidence
+          path: android-test-output/
+          if-no-files-found: warn
+          retention-days: 14

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:venera/foundation/novel/store.dart';
+import 'package:venera/foundation/novel/catalog.dart';
+import 'package:venera/pages/novel/catalog_page.dart';
 import 'package:venera/utils/io.dart';
 
 String _label(BuildContext context, String en, String zh) =>
@@ -100,6 +102,15 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
       appBar: AppBar(
         title: Text(_label(context, 'Novel library', '小说书架')),
         actions: [
+          IconButton(
+            tooltip: _label(context, 'Novel sources', '小说来源'),
+            onPressed: _busy ? null : () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => NovelCatalogPage(
+                store: NovelCatalogStore(widget.store.directory),
+              )),
+            ),
+            icon: const Icon(Icons.list_alt),
+          ),
           IconButton(
             tooltip: _label(context, 'Import TXT', '导入 TXT'),
             onPressed: _busy ? null : _import,

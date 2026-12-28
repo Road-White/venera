@@ -39,11 +39,12 @@ jobs:
           architecture: x64
       - run: flutter pub get
       - run: flutter test --reporter expanded
-      - run: python3 -m unittest discover -s scripts -p 'test_select_ios_simulator.py'
+      - run: python3 -m unittest discover -s scripts -p 'test_*ios*.py'
+      - run: for script in scripts/ios_simulator_smoke.sh scripts/package_ios_candidate.sh scripts/verify_apple_binary.sh; do bash -n "$script" || exit; done
 
   ios-simulator:
     runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
-    timeout-minutes: 75
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,13 +74,24 @@ jobs:
           path: mobile-test-output/
           if-no-files-found: warn
           retention-days: 14
+  ios-device-ipa:
+    runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: pubspec.yaml
+          architecture: ${{ runner.arch == 'X64' && 'x64' || 'arm64' }}
       - name: Build unsigned iPhoneOS IPA candidate
-        if: always() && steps.simulator-build.outcome != 'skipped'
         shell: bash
         run: |
           mkdir -p ios-candidate
           git rev-parse HEAD > ios-candidate/source-commit.txt
-          xcodebuild -version > ios-candidate/xcode-version.txt
+          { xcodebuild -version; flutter --version; uname -m; pod --version; } | tee ios-candidate/toolchain.txt
           flutter pub get
           flutter build ios --release --no-codesign --no-pub 2>&1 | tee ios-candidate/build.log
           bash scripts/package_ios_candidate.sh build/ios/iphoneos/Runner.app ios-candidate

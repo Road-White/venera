@@ -16,7 +16,8 @@ bundle=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist
 executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Info.plist")
 platform=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$app/Info.plist")
 [[ "$platform" == iPhoneSimulator ]]
-lipo -verify_arch "$(uname -m)" "$app/$executable"
+source "$script_dir/verify_apple_binary.sh"
+verify_apple_arch "$app/$executable" "$(uname -m)" | tee "$out/architecture.txt"
 udid="$(xcrun simctl create "Venera CI smoke $$" "$device_type" "$runtime")"
 cleanup() {
   local result=$?

@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:venera/foundation/novel/catalog.dart';
 import 'package:venera/foundation/novel/opds_preview.dart';
+import 'package:venera/foundation/novel/store.dart';
 import 'package:venera/utils/io.dart';
 
 String _label(BuildContext context, String en, String zh) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
 class NovelCatalogPage extends StatefulWidget {
-  const NovelCatalogPage({super.key, required this.store, this.previewLoader});
+  const NovelCatalogPage({super.key, required this.store, this.bookStore, this.previewLoader});
   final NovelCatalogStore store;
+  final NovelStore? bookStore;
   // Invoked only after the explicit confirmation dialog; injectable for tests.
   final Future<OpdsPreview> Function(NovelSourceDescriptor source)? previewLoader;
 
@@ -107,26 +109,8 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
           : await loader(source);
       if (!mounted) return;
       await Navigator.of(context).push<void>(MaterialPageRoute(
-        builder: (context) => Scaffold(
-          appBar: AppBar(title: Text(source.name)),
-          body: ListView(
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Text(_label(context,
-                  'Metadata preview only. No books or links have been downloaded.',
-                  '仅显示目录元数据，未下载书籍或链接。')),
-              ),
-              if (preview.truncated)
-                Text(_label(context, 'Results limited to the first 200 publications.', '最多显示前 200 项。')),
-              if (preview.publications.isEmpty)
-                Text(_label(context, 'No publications in this feed page.', '此目录页无书籍条目。')),
-              for (final book in preview.publications)
-                ListTile(title: Text(book.title),
-                  subtitle: book.authors.isEmpty ? null : Text(book.authors.join(', '))),
-            ],
-          ),
-        ),
+        builder: (_) => OpdsPreviewPage(source: source, preview: preview,
+          bookStore: widget.bookStore),
       ));
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -186,6 +170,90 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
             ),
           ),
       ],
+    ),
+  );
+}
+
+class OpdsPreviewPage extends StatefulWidget {
+  const OpdsPreviewPage({super.key, required this.source, required this.preview,
+    this.bookStore, this.importLoader});
+  final NovelSourceDescriptor source;
+  final OpdsPreview preview;
+  final NovelStore? bookStore;
+  final Future<NovelBook> Function(OpdsPublication publication)? importLoader;
+
+  @override
+  State<OpdsPreviewPage> createState() => _OpdsPreviewPageState();
+}
+
+class _OpdsPreviewPageState extends State<OpdsPreviewPage> {
+  bool _busy = false;
+
+  Future<void> _import(OpdsPublication book) async {
+    final store = widget.bookStore;
+    if (store == null || book.openTextUrl == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(_label(context, 'Import open-access TXT?', '导入开放授权 TXT？')),
+        content: SingleChildScrollView(child: Text(_label(context,
+          'Confirm that you are authorized to download "${book.title}" from the following URL under this source’s terms. Only this UTF-8 TXT (up to 5 MiB) will be imported into your local library.\n${book.openTextUrl}',
+          '请确认你有权按照来源条款从以下地址下载《${book.title}》。仅将这份 UTF-8 TXT（最多 5 MiB）导入本地书架。\n${book.openTextUrl}'))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(_label(context, 'Cancel', '取消'))),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(_label(context, 'Import once', '仅导入一次'))),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final loader = widget.importLoader;
+      final imported = loader == null
+          ? await importOpdsText(widget.source, book, store, consent: true)
+          : await loader(book);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_label(context, 'Imported ${imported.title}', '已导入《${imported.title}》')),
+      ));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$error')),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: Scaffold(
+      appBar: AppBar(title: Text(widget.source.name)),
+      body: ListView(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(_label(context,
+              'Metadata preview only. An eligible open-access TXT may be imported with separate confirmation; no automatic downloads.',
+              '仅预览目录元数据。符合条件的开放授权 TXT 可单独确认后导入；不会自动下载。')),
+          ),
+          if (_busy) const LinearProgressIndicator(),
+          if (widget.preview.truncated)
+            Text(_label(context, 'Results limited to the first 200 publications.', '最多显示前 200 项。')),
+          if (widget.preview.publications.isEmpty)
+            Text(_label(context, 'No publications in this feed page.', '此目录页无书籍条目。')),
+          for (final book in widget.preview.publications)
+            ListTile(title: Text(book.title),
+              subtitle: book.authors.isEmpty ? null : Text(book.authors.join(', ')),
+              trailing: widget.bookStore == null || book.openTextUrl == null ? null : IconButton(
+                tooltip: _label(context, 'Import open-access TXT', '导入开放授权 TXT'),
+                onPressed: _busy ? null : () => _import(book),
+                icon: const Icon(Icons.download),
+              )),
+        ],
+      ),
     ),
   );
 }

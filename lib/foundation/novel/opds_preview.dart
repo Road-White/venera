@@ -3,15 +3,17 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:venera/foundation/novel/catalog.dart';
+import 'package:venera/foundation/novel/store.dart';
 
 const maxOpdsBytes = 2 * 1024 * 1024;
 const _maxPublications = 200;
 const _timeout = Duration(seconds: 15);
 
 class OpdsPublication {
-  const OpdsPublication(this.title, this.authors);
+  const OpdsPublication(this.title, this.authors, {this.openTextUrl});
   final String title;
   final List<String> authors;
+  final Uri? openTextUrl;
 }
 
 class OpdsPreview {
@@ -47,9 +49,45 @@ List<String> _authors(dynamic value) {
   return List.unmodifiable(authors);
 }
 
-/// Metadata only; ignores every URL, acquisition, navigation, image, HTML
-/// and executable field. No links are followed and no contents downloaded.
-OpdsPreview decodeOpdsPreview(List<int> bytes) {
+/// Only same-origin, credential-free HTTPS text acquisition URLs are eligible.
+Uri? sameOriginTextUrl(Uri base, String href) {
+  if (href.isEmpty || href.length > 2048 || href.contains(RegExp(r'[\s\\\x00-\x1f\x7f]'))) {
+    return null;
+  }
+  try {
+    final url = base.resolve(href);
+    if (url.scheme != 'https' || !url.hasAuthority || url.host.isEmpty ||
+        url.origin != base.origin ||
+        url.port != 443 || url.authority.contains('@') || url.userInfo.isNotEmpty ||
+        url.hasQuery || url.hasFragment) return null;
+    return url;
+  } on FormatException {
+    return null;
+  }
+}
+
+Uri? _openTextLink(dynamic links, Uri? origin) {
+  if (links is! List || origin == null) return null;
+  const open = {'download', 'http://opds-spec.org/acquisition/open-access'};
+  const blocked = {'borrow', 'buy', 'subscribe', 'sample',
+    'http://opds-spec.org/acquisition/borrow', 'http://opds-spec.org/acquisition/buy',
+    'http://opds-spec.org/acquisition/subscribe', 'http://opds-spec.org/acquisition/sample'};
+  for (final link in links.take(50)) {
+    if (link is! Map<String, dynamic> || link['type'] != 'text/plain' ||
+        link['href'] is! String || link['templated'] == true ||
+        link.containsKey('properties')) continue;
+    final rel = link['rel'];
+    final relations = rel is List ? rel : [rel];
+    if (!relations.any(open.contains) || relations.any(blocked.contains)) continue;
+    final url = sameOriginTextUrl(origin, link['href'] as String);
+    if (url != null) return url;
+  }
+  return null;
+}
+
+/// Metadata preview; no links are followed automatically. Only an explicitly
+/// open-access, same-origin TXT acquisition is retained as a user action.
+OpdsPreview decodeOpdsPreview(List<int> bytes, {Uri? origin}) {
   if (bytes.length > maxOpdsBytes) {
     throw const FormatException('OPDS preview exceeds 2 MiB');
   }
@@ -77,7 +115,8 @@ OpdsPreview decodeOpdsPreview(List<int> bytes) {
       final metadata = publication['metadata'] as Map<String, dynamic>;
       final title = _text(metadata['title']);
       if (title == null) throw const FormatException('Invalid publication title');
-      books.add(OpdsPublication(title, _authors(metadata['author'])));
+      books.add(OpdsPublication(title, _authors(metadata['author']),
+        openTextUrl: _openTextLink(publication['links'], origin)));
     }
   }
 
@@ -125,17 +164,39 @@ Future<OpdsPreview> previewOpds(NovelSourceDescriptor source, {
   DateTime? today,
 }) async {
   if (!consent) throw const FormatException('Explicit preview consent required');
+  final checked = _reviewedSource(source, today);
+  final loader = fetch ?? ((Uri url) => _fetchOne(url, 'application/opds+json', maxOpdsBytes));
+  final bytes = await loader(checked.catalogUrl);
+  return decodeOpdsPreview(bytes, origin: checked.catalogUrl);
+}
+
+NovelSourceDescriptor _reviewedSource(NovelSourceDescriptor source, DateTime? today) {
   final checked = decodeNovelCatalog(
     utf8.encode(jsonEncode({'schemaVersion': 1, 'sources': [source.toJson()]})),
     today: today,
   ).single;
   if (checked.status != 'active' || checked.format != 'opds2') {
-    throw const FormatException('Only reviewed active OPDS 2 sources can be previewed');
+    throw const FormatException('Only reviewed active OPDS 2 sources can be accessed');
   }
-  return decodeOpdsPreview(await (fetch ?? _fetchOnePage)(checked.catalogUrl));
+  return checked;
 }
 
-Future<List<int>> _fetchOnePage(Uri url) async {
+/// Import is a separate explicit action. The source must still be freshly
+/// reviewed, and the selected publication must advertise an eligible TXT link.
+Future<NovelBook> importOpdsText(NovelSourceDescriptor source, OpdsPublication publication,
+    NovelStore store, {required bool consent, OpdsFetch? fetch, DateTime? today}) async {
+  if (!consent) throw const FormatException('Explicit book import consent required');
+  final checked = _reviewedSource(source, today);
+  final link = publication.openTextUrl;
+  if (link == null || sameOriginTextUrl(checked.catalogUrl, link.toString()) != link) {
+    throw const FormatException('No eligible open-access TXT link');
+  }
+  final loader = fetch ?? ((Uri url) => _fetchOne(url, 'text/plain', NovelStore.maxBytes));
+  final bytes = await loader(link);
+  return store.importBook(publication.title, bytes);
+}
+
+Future<List<int>> _fetchOne(Uri url, String mimeType, int maxBytes) async {
   final client = HttpClient()
     ..connectionTimeout = _timeout
     ..idleTimeout = _timeout
@@ -159,22 +220,22 @@ Future<List<int>> _fetchOnePage(Uri url) async {
   Future<List<int>> read() async {
     final request = await client.getUrl(url);
     request.followRedirects = false;
-    request.headers.set(HttpHeaders.acceptHeader, 'application/opds+json');
+    request.headers.set(HttpHeaders.acceptHeader, mimeType);
     request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-    request.headers.set(HttpHeaders.userAgentHeader, 'Venera OPDS metadata preview');
+    request.headers.set(HttpHeaders.userAgentHeader, 'Venera OPDS reader');
     final response = await request.close();
     if (response.statusCode != HttpStatus.ok ||
-        response.headers.contentType?.mimeType != 'application/opds+json' ||
+        response.headers.contentType?.mimeType != mimeType ||
         (response.headers.value(HttpHeaders.contentEncodingHeader) ?? 'identity') != 'identity') {
-      throw const FormatException('Expected an uncompressed OPDS 2 catalog (no redirects)');
+      throw const FormatException('Expected an uncompressed response of the requested type (no redirects)');
     }
-    if (response.contentLength > maxOpdsBytes) {
-      throw const FormatException('OPDS preview exceeds 2 MiB');
+    if (response.contentLength > maxBytes) {
+      throw const FormatException('Response exceeds size limit');
     }
     final bytes = <int>[];
     await for (final chunk in response) {
-      if (bytes.length + chunk.length > maxOpdsBytes) {
-        throw const FormatException('OPDS preview exceeds 2 MiB');
+      if (bytes.length + chunk.length > maxBytes) {
+        throw const FormatException('Response exceeds size limit');
       }
       bytes.addAll(chunk);
     }

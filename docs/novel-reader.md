@@ -17,8 +17,9 @@ text, scalable font and progress persisted atomically in separate metadata.
 A local source catalog page now imports schema-version-1 descriptor JSON and
 shows source name, OPDS version, review date, catalog and terms URLs. It does
 not activate or contact a catalog during import. A separate one-time, explicit
-OPDS 2 metadata preview is available for reviewed active sources; no remote
-plugin execution or book acquisition is introduced.
+OPDS 2 metadata preview is available for reviewed active sources, with a separate
+explicit import action for eligible open-access same-origin UTF-8 TXT links.
+No remote plugin execution is introduced.
 
 Limitations: logical pages are bounded text chunks, not typeset pagination or
 chapter detection; no EPUB, external source content, remote catalog search, cloud sync,
@@ -53,9 +54,18 @@ original HTTPS origin and normal certificate validation. IPv6-only sources
 are not supported. The transfer has a 15-second limit and a 2 MiB byte cap.
 The parser displays titles and authors from up to 200 publications, including
 groups, following the [OPDS 2 specification](https://specs.opds.io/opds-2.0).
-It ignores all links, images, acquisition, navigation, HTML and executable data.
-No automatic requests, authentication, acquisition, downloads or remote search
-are implemented. The supplied Project Gutenberg OPDS 1 source remains disabled.
-Tests use original synthetic data and injected fetchers; no actual catalog is
-contacted in CI. Live catalog interoperability still requires an authorized
-active OPDS 2 source and explicit user confirmation.
+It ignores navigation, images, HTML and executable data. The preview retains
+only explicitly open-access `download` / `http://opds-spec.org/acquisition/open-access`
+links of MIME `text/plain` with an HTTPS same-origin URL and no credentials,
+query, fragment, templating, purchase/borrow/sample relation or properties.
+No links are followed by the preview. If an eligible TXT is shown, the user must
+separately confirm that the download is lawful under the source's terms.
+One bounded request (same network safeguards, exact `text/plain`, 5 MiB/15 s)
+then imports verified UTF-8 content through the existing atomic/deduplicating
+local book store. No authentication, paywall/DRM handling, scraping, automatic
+requests or remote search are implemented. The supplied Project Gutenberg OPDS 1
+source remains disabled.
+Tests use original synthetic data and injected fetchers, including a real local
+book-store import and deduplication; no actual catalog or book server is contacted
+in CI. Live catalog interoperability still requires an authorized active OPDS 2
+source and explicit user confirmation.

@@ -104,11 +104,15 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
         actions: [
           IconButton(
             tooltip: _label(context, 'Novel sources', '小说来源'),
-            onPressed: _busy ? null : () => Navigator.of(context).push<void>(
-              MaterialPageRoute(builder: (_) => NovelCatalogPage(
-                store: NovelCatalogStore(widget.store.directory),
-              )),
-            ),
+            onPressed: _busy ? null : () async {
+              await Navigator.of(context).push<void>(MaterialPageRoute(
+                builder: (_) => NovelCatalogPage(
+                  store: NovelCatalogStore(widget.store.directory),
+                  bookStore: widget.store,
+                ),
+              ));
+              if (mounted) await _reload();
+            },
             icon: const Icon(Icons.list_alt),
           ),
           IconButton(

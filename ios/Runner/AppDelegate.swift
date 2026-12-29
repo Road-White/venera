@@ -4,24 +4,27 @@ import UniformTypeIdentifiers
 import Foundation // 添加此行
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, UIDocumentPickerDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, UIDocumentPickerDelegate {
   var flutterResult: FlutterResult?
   var directoryPath: URL!
 
   // 定义插件通道名称
   private var directoryPicker: DirectoryPicker?
 
-  override func application(
-    _ application: UIApplication,
-    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-  ) -> Bool {
-    GeneratedPluginRegistrant.register(with: self)
+  private var rootViewController: UIViewController? {
+    UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .compactMap { $0.windows.first(where: \.isKeyWindow)?.rootViewController }
+      .first
+  }
 
-    guard let controller = window?.rootViewController as? FlutterViewController else {
-          fatalError("rootViewController is not of type FlutterViewController")
-    }
+  func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
+    GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
 
-    let methodChannel = FlutterMethodChannel(name: "venera/method_channel", binaryMessenger: controller.binaryMessenger)
+    let methodChannel = FlutterMethodChannel(
+      name: "venera/method_channel",
+      binaryMessenger: engineBridge.applicationRegistrar.messenger()
+    )
     methodChannel.setMethodCallHandler { (call, result) in
       if call.method == "getProxy" {
         if let proxySettings = CFNetworkCopySystemProxySettings()?.takeUnretainedValue() as NSDictionary?,
@@ -47,14 +50,16 @@ import Foundation // 添加此行
         self.directoryPath = nil
         result(nil)
       } else if call.method == "selectDirectory" {
+        guard let rootViewController = self.rootViewController else {
+          result(nil)
+          return
+        }
         self.directoryPicker = DirectoryPicker()
-        self.directoryPicker?.selectDirectory(result: result)
+        self.directoryPicker?.selectDirectory(from: rootViewController, result: result)
       } else {
         result(FlutterMethodNotImplemented)
       }
     }
-
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
   func getDirectoryPath() {
@@ -64,8 +69,11 @@ import Foundation // 添加此行
     documentPicker.directoryURL = nil
     documentPicker.modalPresentationStyle = .formSheet
 
-    if let rootViewController = window?.rootViewController {
+    if let rootViewController = rootViewController {
       rootViewController.present(documentPicker, animated: true, completion: nil)
+    } else {
+      flutterResult?(nil)
+      flutterResult = nil
     }
   }
 

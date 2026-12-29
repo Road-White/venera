@@ -38,6 +38,9 @@ class SourceTests(unittest.TestCase):
         return make_source(**(params | kwargs))
 
     def test_actual_archive_metadata(self):
+        # Cover the final partial chunk in the streamed archive checksum.
+        with zipfile.ZipFile(self.ipa, "a") as archive:
+            archive.writestr("Payload/Runner.app/fixture.bin", b"x" * (1024 * 1024))
         app = self.generate()["apps"][0]
         self.assertEqual(app["bundleIdentifier"], self.info["CFBundleIdentifier"])
         self.assertEqual(app["appPermissions"], {"entitlements": [], "privacy": {"NSPhotoLibraryUsageDescription": "Choose images"}})

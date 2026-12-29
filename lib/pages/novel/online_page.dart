@@ -1,0 +1,195 @@
+import 'package:flutter/material.dart';
+import 'package:venera/pages/novel/novel_widgets.dart';
+import 'package:venera/foundation/novel/online.dart';
+import 'package:venera/foundation/novel/online_shelf.dart';
+import 'package:venera/pages/novel/novel_page.dart' show NovelReaderPage;
+
+String _label(BuildContext context, String en, String zh) =>
+    Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
+
+Future<bool> _consent(BuildContext context, Uri url) async =>
+  await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
+    title: Text(_label(context, 'Access online source?', '访问在线书源？')),
+    content: SingleChildScrollView(child: Text(_label(context,
+      'Continue only if you are authorized under the source’s terms. Make one HTTPS request to:\n$url',
+      '请仅在符合来源条款且有权访问时继续。将发出一次 HTTPS 请求：\n$url'))),
+    actions: [
+      TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+        child: Text(_label(context, 'Cancel', '取消'))),
+      TextButton(onPressed: () => Navigator.pop(dialogContext, true),
+        child: Text(_label(context, 'Continue', '继续'))),
+    ],
+  )) == true;
+
+/// Reopen a saved or selected book only after explicit TOC consent.
+Future<void> openOnlineBook(BuildContext context, OnlineNovelClient client,
+    OnlineNovel book, {OnlineShelfStore? shelf}) async {
+  if (!await _consent(context, book.chaptersUrl) || !context.mounted) return;
+  final chapters = await client.chapters(book, consent: true);
+  final entry = await shelf?.load(client.source, book);
+  if (!context.mounted) return;
+  await Navigator.of(context).push<void>(MaterialPageRoute(
+    builder: (_) => OnlineChaptersPage(client: client, book: book,
+      chapters: chapters, shelf: shelf, entry: entry),
+  ));
+}
+
+/// Online books have independent source IDs and are never imported as local TXT.
+class OnlineNovelPage extends StatefulWidget {
+  const OnlineNovelPage({super.key, required this.client, this.shelf});
+  final OnlineShelfStore? shelf;
+  final OnlineNovelClient client;
+
+  @override
+  State<OnlineNovelPage> createState() => _OnlineNovelPageState();
+}
+
+class _OnlineNovelPageState extends State<OnlineNovelPage> {
+  List<OnlineNovel>? _books;
+  String _query = '';
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _load() async {
+    if (!await _consent(context, widget.client.source.catalogUrl) || !mounted) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final books = await widget.client.books(consent: true);
+      if (mounted) setState(() => _books = books);
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _open(OnlineNovel book) async {
+    setState(() { _busy = true; _error = null; });
+    try {
+      await openOnlineBook(context, widget.client, book, shelf: widget.shelf);
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final books = _books?.where((b) =>
+      '${b.title} ${b.author}'.toLowerCase().contains(_query.toLowerCase())) ??
+      const <OnlineNovel>[];
+    return PopScope(canPop: !_busy, child: Scaffold(
+      appBar: novelAppbar(context, Text(widget.client.source.name)),
+      body: Column(children: [
+        FilledButton.tonalIcon(onPressed: _busy ? null : _load, icon: const Icon(Icons.refresh),
+          label: Text(_label(context, 'Load online catalog', '加载在线书库'))),
+        if (_busy) const LinearProgressIndicator(),
+        if (_error != null) Text(_error!),
+        Padding(padding: const EdgeInsets.all(12), child: TextField(
+          decoration: novelSearchDecoration(context, _label(context,
+            'Search title or author', '搜索书名或作者')),
+          onChanged: (text) => setState(() => _query = text),
+        )),
+        Expanded(child: ListView(children: [
+          if (_books != null && books.isEmpty)
+            Text(_label(context, 'No matching books', '未找到书籍')),
+          for (final book in books)
+            ListTile(leading: const NovelCover(online: true), title: Text(book.title), subtitle: Text(book.author),
+              onTap: _busy ? null : () => _open(book)),
+        ])),
+      ]),
+    ));
+  }
+}
+
+class OnlineChaptersPage extends StatefulWidget {
+  const OnlineChaptersPage({super.key, required this.client,
+    required this.book, required this.chapters, this.shelf, this.entry});
+  final OnlineShelfStore? shelf;
+  final OnlineShelfEntry? entry;
+  final OnlineNovelClient client;
+  final OnlineNovel book;
+  final List<OnlineChapter> chapters;
+
+  @override
+  State<OnlineChaptersPage> createState() => _OnlineChaptersPageState();
+}
+
+class _OnlineChaptersPageState extends State<OnlineChaptersPage> {
+  late OnlineShelfEntry _entry;
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _entry = widget.entry ?? OnlineShelfEntry(sourceKey: widget.client.source.key,
+      origin: widget.client.source.catalogUrl, book: widget.book);
+  }
+
+  Future<void> _save(OnlineShelfEntry entry) async {
+    await widget.shelf?.save(entry);
+    _entry = entry;
+  }
+
+  Future<void> _favorite() async {
+    setState(() { _busy = true; _error = null; });
+    try {
+      await _save(_entry.copyWith(favorite: !_entry.favorite));
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _read(OnlineChapter chapter) async {
+    var index = widget.chapters.indexOf(chapter);
+    setState(() { _busy = true; _error = null; });
+    try {
+      while (mounted && index >= 0 && index < widget.chapters.length) {
+        final current = widget.chapters[index];
+        if (!await _consent(context, current.textUrl) || !mounted) break;
+        final pages = await widget.client.readChapter(current, consent: true);
+        if (!mounted) break;
+        final initial = _entry.chapterId == current.id
+          ? _entry.page.clamp(0, pages.length - 1).toInt() : 0;
+        await _save(_entry.copyWith(chapterId: current.id, page: initial));
+        if (!mounted) break;
+        final shift = await Navigator.of(context).push<int>(MaterialPageRoute(
+          builder: (readerContext) => NovelReaderPage(title: current.title, pages: pages,
+            initialPage: initial,
+            previousChapter: index > 0 ? () => Navigator.of(readerContext).pop(-1) : null,
+            nextChapter: index + 1 < widget.chapters.length ? () => Navigator.of(readerContext).pop(1) : null,
+            onProgress: (page) => _save(_entry.copyWith(chapterId: current.id, page: page))),
+        ));
+        if (shift == null || (shift != -1 && shift != 1)) break;
+        index += shift;
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(canPop: !_busy, child: Scaffold(
+    appBar: novelAppbar(context, Text(widget.book.title), actions: [
+      IconButton(tooltip: _label(context, 'Toggle online favorite', '切换在线收藏'),
+        onPressed: _busy ? null : _favorite,
+        icon: Icon(_entry.favorite ? Icons.star : Icons.star_border)),
+    ]),
+    body: ListView(children: [
+      if (_busy) const LinearProgressIndicator(),
+      if (_error != null) Text(_error!),
+      if (widget.chapters.isEmpty) Text(_label(context, 'No chapters', '暂无章节')),
+      for (final chapter in widget.chapters)
+        ListTile(leading: const Icon(Icons.article_outlined), title: Text(chapter.title),
+          subtitle: _entry.chapterId == chapter.id
+            ? Text('${_label(context, "Continue at page", "继续阅读第")} ${_entry.page + 1}') : null,
+          onTap: _busy ? null : () => _read(chapter)),
+    ]),
+  ));
+}

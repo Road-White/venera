@@ -56,9 +56,10 @@ String _field(Map<String, dynamic> entry, String key, int limit) {
   return value;
 }
 
-Uri _url(String value) {
+Uri validateNovelUrl(String value) {
   final uri = Uri.tryParse(value);
-  if (uri == null || uri.scheme != 'https' || !uri.hasAuthority ||
+  if (value.length > 2048 || value.contains(RegExp(r'[\x00-\x1f\x7f]')) ||
+      uri == null || uri.scheme != 'https' || !uri.hasAuthority ||
       uri.userInfo.isNotEmpty || uri.authority.contains('@') ||
       uri.hasFragment || uri.hasQuery || uri.port != 443 ||
       value.contains(RegExp(r'\s|\\'))) {
@@ -115,7 +116,7 @@ List<NovelSourceDescriptor> decodeNovelCatalog(List<int> bytes, {DateTime? today
     final date = _parseReview(reviewed);
     if (!_sourceKey.hasMatch(key) || !seen.add(key) ||
         !_version.hasMatch(version) ||
-        !['opds1', 'opds2'].contains(format) ||
+        !['opds1', 'opds2', 'chapter-json'].contains(format) ||
         !['active', 'disabled'].contains(status) ||
         entry['checkMode'] != 'manual' || date.isAfter(day) ||
         (status == 'active' && day.difference(date).inDays > 90)) {
@@ -123,8 +124,8 @@ List<NovelSourceDescriptor> decodeNovelCatalog(List<int> bytes, {DateTime? today
     }
     sources.add(NovelSourceDescriptor(
       key: key, name: name, version: version,
-      catalogUrl: _url(_field(entry, 'catalogUrl', 2048)),
-      format: format, rightsUrl: _url(_field(entry, 'rightsUrl', 2048)),
+      catalogUrl: validateNovelUrl(_field(entry, 'catalogUrl', 2048)),
+      format: format, rightsUrl: validateNovelUrl(_field(entry, 'rightsUrl', 2048)),
       status: status, lastReviewed: reviewed,
     ));
   }

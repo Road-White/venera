@@ -165,7 +165,7 @@ Future<OpdsPreview> previewOpds(NovelSourceDescriptor source, {
 }) async {
   if (!consent) throw const FormatException('Explicit preview consent required');
   final checked = _reviewedSource(source, today);
-  final loader = fetch ?? ((Uri url) => _fetchOne(url, 'application/opds+json', maxOpdsBytes));
+  final loader = fetch ?? ((Uri url) => fetchNovelResource(url, 'application/opds+json', maxOpdsBytes));
   final bytes = await loader(checked.catalogUrl);
   return decodeOpdsPreview(bytes, origin: checked.catalogUrl);
 }
@@ -191,12 +191,16 @@ Future<NovelBook> importOpdsText(NovelSourceDescriptor source, OpdsPublication p
   if (link == null || sameOriginTextUrl(checked.catalogUrl, link.toString()) != link) {
     throw const FormatException('No eligible open-access TXT link');
   }
-  final loader = fetch ?? ((Uri url) => _fetchOne(url, 'text/plain', NovelStore.maxBytes));
+  final loader = fetch ?? ((Uri url) => fetchNovelResource(url, 'text/plain', NovelStore.maxBytes));
   final bytes = await loader(link);
   return store.importBook(publication.title, bytes);
 }
 
-Future<List<int>> _fetchOne(Uri url, String mimeType, int maxBytes) async {
+// Shared bounded transport; callers must acquire consent and validate source/links.
+Future<List<int>> fetchNovelResource(Uri url, String mimeType, int maxBytes,
+    {bool allowPlainJson = false}) async {
+  validateNovelUrl(url.toString());
+  final types = {mimeType, if (allowPlainJson && mimeType == 'application/json') 'text/plain'};
   final client = HttpClient()
     ..connectionTimeout = _timeout
     ..idleTimeout = _timeout
@@ -212,22 +216,47 @@ Future<List<int>> _fetchOne(Uri url, String mimeType, int maxBytes) async {
     if (addresses.isEmpty || addresses.any((a) => !isPublicPreviewAddress(a))) {
       throw const SocketException('Catalog must resolve to public IPv4 addresses');
     }
-    // Connect the checked address, not the hostname a second time. HttpClient
-    // still validates TLS against the original HTTPS URI; never override it.
-    return Socket.startConnect(addresses.first, 443);
+    // A custom HttpClient connection factory must supply the TLS socket
+    // itself. Connect the checked IP without resolving the name again, then
+    // use the original hostname for SNI and normal certificate validation.
+    final tcp = await Socket.startConnect(addresses.first, 443);
+    var cancelled = false;
+    final secured = tcp.socket.then<Socket>((socket) async {
+      if (cancelled) {
+        socket.destroy();
+        throw const SocketException('Catalog connection cancelled');
+      }
+      final tls = await SecureSocket.secure(socket, host: url.host);
+      if (cancelled) {
+        tls.destroy();
+        throw const SocketException('Catalog connection cancelled');
+      }
+      return tls;
+    });
+    return ConnectionTask.fromSocket<Socket>(secured, () {
+      cancelled = true;
+      tcp.cancel();
+      // If TLS completes after cancellation, release it, never use it.
+      unawaited(secured.then<void>((socket) => socket.destroy(),
+        onError: (Object _, StackTrace __) {}));
+    });
   };
 
   Future<List<int>> read() async {
     final request = await client.getUrl(url);
     request.followRedirects = false;
-    request.headers.set(HttpHeaders.acceptHeader, mimeType);
+    request.headers.set(HttpHeaders.acceptHeader, types.join(', '));
     request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     request.headers.set(HttpHeaders.userAgentHeader, 'Venera OPDS reader');
     final response = await request.close();
-    if (response.statusCode != HttpStatus.ok ||
-        response.headers.contentType?.mimeType != mimeType ||
-        (response.headers.value(HttpHeaders.contentEncodingHeader) ?? 'identity') != 'identity') {
-      throw const FormatException('Expected an uncompressed response of the requested type (no redirects)');
+    if (response.statusCode != HttpStatus.ok) {
+      throw FormatException('HTTP ${response.statusCode}: expected 200 (no redirects)');
+    }
+    if (!types.contains(response.headers.contentType?.mimeType)) {
+      throw FormatException('Unexpected content type: ${response.headers.contentType?.mimeType ?? "missing"}');
+    }
+    if ((response.headers.value(HttpHeaders.contentEncodingHeader) ?? 'identity') != 'identity') {
+      throw const FormatException('Expected uncompressed source content');
     }
     if (response.contentLength > maxBytes) {
       throw const FormatException('Response exceeds size limit');

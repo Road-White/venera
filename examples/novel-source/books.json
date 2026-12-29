@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "books": [
+    {
+      "id": "dawn",
+      "title": "窗前的黎明",
+      "author": "Venera 示例",
+      "chaptersUrl": "toc.json"
+    }
+  ]
+}

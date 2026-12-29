@@ -69,3 +69,54 @@ Tests use original synthetic data and injected fetchers, including a real local
 book-store import and deduplication; no actual catalog or book server is contacted
 in CI. Live catalog interoperability still requires an authorized active OPDS 2
 source and explicit user confirmation.
+
+## Online chapter source (schema 1, format chapter-json)
+
+Novel sources now accepts a URL in addition to local descriptor JSON. The user
+enters a public credential-free HTTPS URL and explicitly requests the bounded
+configuration file (JSON MIME or text/plain for GitHub raw), sees the source
+names/hosts, then confirms replacement. Invalid or cancelled imports preserve
+previous configuration; importing does not fetch any book.
+
+Inspired by the source/search/chapter/content separation of [Legado](https://github.com/gedoor/legado),
+this is a deliberately typed, non-executable provider with limited online access.
+A reviewed active descriptor can set format to `chapter-json` and catalogUrl
+to a JSON feed. Example metadata contracts (original samples):
+
+```json
+{"schemaVersion":1,"books":[{"id":"demo","title":"窗前的黎明","author":"示例作者","chaptersUrl":"toc.json"}]}
+```
+
+```json
+{"schemaVersion":1,"chapters":[{"id":"c1","title":"第一章","textUrl":"chapter1.txt"},{"id":"c2","title":"第二章","textUrl":"chapter2.txt"}]}
+```
+
+Select Browse online novels, then Load online catalog, filter the current feed
+by title/author, open the book's chapter list, and select a chapter. Each action
+requires explicit consent and one HTTPS GET. Chapter is strict UTF-8 text,
+rendered directly in the existing text reader with logical pagination, text
+search and font controls; no whole-book download or local TXT import.
+Only same-origin links with no credentials/query/fragment, public IPv4 DNS
+pinning, TLS verification, no redirect/proxy/compression, 15s request timeout,
+2 MiB metadata, up to 200 books and 2000 chapters and 1 MiB per chapter.
+No automatic background access, scraping or executable source rules. Search
+currently filters the loaded catalog rather than querying a remote search API;
+online books appear in the same library once read or favorited; only metadata,
+source identity, last chapter ID and logical page persist in a separate atomic
+online shelf. A removed/changed/disabled source cannot be reopened; consent
+is required on every TOC/read request and previous/next chapter navigation.
+Remote search and broader source compatibility are follow-up work.
+Existing local TXT and OPDS flow are retained.
+
+Unit/widget tests use original fixture text with no outside requests. The
+chapter schema works with a legally authorized static HTTPS catalog server;
+use only sources you are permitted to access. It is not a Legado rule importer.
+
+### Shared visual shell
+
+The local library, source manager, online catalog, chapter list and reader now
+reuse Venera’s `Appbar` with shadow style; search inputs, book placeholders and
+source actions use the app theme’s surface/secondary containers and tonal
+buttons (no independent fixed palette). Local/online glyphs are placeholders,
+not remote covers. Remaining work includes measuring the layouts on both mobile platforms,
+including dark mode.

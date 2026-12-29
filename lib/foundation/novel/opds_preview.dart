@@ -216,9 +216,30 @@ Future<List<int>> fetchNovelResource(Uri url, String mimeType, int maxBytes,
     if (addresses.isEmpty || addresses.any((a) => !isPublicPreviewAddress(a))) {
       throw const SocketException('Catalog must resolve to public IPv4 addresses');
     }
-    // Connect the checked address, not the hostname a second time. HttpClient
-    // still validates TLS against the original HTTPS URI; never override it.
-    return Socket.startConnect(addresses.first, 443);
+    // A custom HttpClient connection factory must supply the TLS socket
+    // itself. Connect the checked IP without resolving the name again, then
+    // use the original hostname for SNI and normal certificate validation.
+    final tcp = await Socket.startConnect(addresses.first, 443);
+    var cancelled = false;
+    final secured = tcp.socket.then<Socket>((socket) async {
+      if (cancelled) {
+        socket.destroy();
+        throw const SocketException('Catalog connection cancelled');
+      }
+      final tls = await SecureSocket.secure(socket, host: url.host);
+      if (cancelled) {
+        tls.destroy();
+        throw const SocketException('Catalog connection cancelled');
+      }
+      return tls;
+    });
+    return ConnectionTask.fromSocket<Socket>(secured, () {
+      cancelled = true;
+      tcp.cancel();
+      // If TLS completes after cancellation, release it, never use it.
+      unawaited(secured.then<void>((socket) => socket.destroy(),
+        onError: (Object _, StackTrace __) {}));
+    });
   };
 
   Future<List<int>> read() async {

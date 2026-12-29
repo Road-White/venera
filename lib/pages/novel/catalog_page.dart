@@ -122,9 +122,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
         fetch: widget.urlLoader);
       await _confirmReplace(bytes);
     } catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$error')),
-      );
+      if (mounted) setState(() => _actionError = '$error');
     } finally {
       await _load();
     }

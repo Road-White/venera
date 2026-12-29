@@ -271,7 +271,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       if (!running()) {
         return;
       }
-      if (res.error {
+      if (res.error) {
         _setError("Error: ${res.errorMessage}");
         return;
       } else {

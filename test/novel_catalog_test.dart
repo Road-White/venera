@@ -71,6 +71,34 @@ void main() {
     }
   });
 
+  test('local catalog expiry retains fresh sources and blocks stale access', () async {
+    final dir = await Directory.systemTemp.createTemp('novel-expiry-test-');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = NovelCatalogStore(dir);
+    final expiredDate = today.subtract(const Duration(days: 90))
+        .toIso8601String().substring(0, 10);
+    final input = encode([
+      {...fixture, 'key': 'expiring', 'lastReviewed': expiredDate},
+      fixture,
+    ]);
+    await store.replace(input, today: today);
+    final bytes = await store.file.readAsBytes();
+    expect((await store.load(today: today)).every((s) => s.canAccess(today: today)),
+      isTrue);
+    final later = today.add(const Duration(days: 1));
+    final loaded = await store.load(today: later);
+    expect(loaded.map((s) => s.key), ['expiring', 'test_catalog']);
+    expect(loaded.first.status, 'active');
+    expect(loaded.first.canAccess(today: later), isFalse);
+    expect(loaded.last.canAccess(today: later), isTrue);
+    expect(await store.file.readAsBytes(), bytes);
+    expect(() => decodeNovelCatalog(input, today: later), throwsFormatException);
+    await expectLater(store.replace(input, today: later), throwsFormatException);
+    expect(await store.file.readAsBytes(), bytes);
+    await store.replace(encode([fixture]), today: later);
+    expect((await store.load(today: later)).single.canAccess(today: later), isTrue);
+  });
+
   test('atomic replacement and separation from book storage', () async {
     final directory = await Directory.systemTemp.createTemp('novel-catalog-test-');
     addTearDown(() => directory.delete(recursive: true));

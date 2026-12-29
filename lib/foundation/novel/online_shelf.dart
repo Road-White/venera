@@ -58,12 +58,12 @@ class OnlineShelfEntry {
   }
 
   /// A saved title never grants access to a removed or differently configured source.
-  NovelSourceDescriptor resolveSource(List<NovelSourceDescriptor> sources) {
+  NovelSourceDescriptor resolveSource(List<NovelSourceDescriptor> sources, {DateTime? today}) {
     for (final source in sources) {
       if (source.key == sourceKey && source.catalogUrl == origin &&
-          source.status == 'active' && source.format == 'chapter-json') return source;
+          source.canAccess(today: today) && source.format == 'chapter-json') return source;
     }
-    throw const FormatException('Online book source is missing, disabled or changed');
+    throw const FormatException('Online book source is missing, disabled, expired or changed');
   }
 }
 

@@ -129,6 +129,10 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
   }
 
   Future<void> _browseOnline(NovelSourceDescriptor source) async {
+    if (!source.canAccess()) {
+      setState(() => _actionError = _label(context, 'Source review expired. Import an updated catalog.', '书源复核已过期，请导入新版书源。'));
+      return;
+    }
     final client = widget.onlineClient?.call(source) ?? OnlineNovelClient(source);
     if (!mounted) return;
     await Navigator.of(context).push<void>(MaterialPageRoute(
@@ -158,6 +162,10 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
       ),
     );
     if (!mounted || confirmed != true) return;
+    if (!source.canAccess()) {
+      setState(() => _actionError = _label(context, 'Source review expired. Import an updated catalog.', '书源复核已过期，请导入新版书源。'));
+      return;
+    }
     setState(() => _busy = true);
     try {
       final loader = widget.previewLoader;
@@ -233,19 +241,21 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
                   Text('${source.key} · ${source.format} · v${source.version}'),
                   Text(source.status == 'disabled'
                     ? _label(context, 'Disabled', '已禁用')
-                    : _label(context, 'Reviewed', '已复核')),
+                    : source.isReviewCurrent()
+                      ? _label(context, 'Reviewed', '已复核')
+                      : _label(context, 'Review expired. Import an updated catalog.', '复核已过期，请导入新版书源。')),
                   Text('${_label(context, "Review date", "复核日期")}: ${source.lastReviewed}'),
                   Text(_label(context, 'Catalog URL', '目录地址')),
                   SelectableText(source.catalogUrl.toString()),
                   Text(_label(context, 'Rights and terms', '授权及条款')),
                   SelectableText(source.rightsUrl.toString()),
-                  if (source.status == 'active' && source.format == 'chapter-json')
+                  if (source.canAccess() && source.format == 'chapter-json')
                     FilledButton.tonalIcon(
                       onPressed: _busy ? null : () => _browseOnline(source),
                       icon: const Icon(Icons.travel_explore),
                       label: Text(_label(context, 'Browse online novels', '浏览在线小说')),
                     ),
-                  if (source.status == 'active' && source.format == 'opds2')
+                  if (source.canAccess() && source.format == 'opds2')
                     TextButton(
                       onPressed: _busy ? null : () => _preview(source),
                       child: Text(_label(context, 'Preview metadata', '预览目录元数据')),

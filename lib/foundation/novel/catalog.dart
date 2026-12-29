@@ -34,6 +34,18 @@ class NovelSourceDescriptor {
   final String status;
   final String lastReviewed;
 
+  /// Stored descriptors remain visible after their review expires. Their
+  /// network actions must stay disabled until a fresh catalog is imported.
+  bool isReviewCurrent({DateTime? today}) {
+    final now = today ?? DateTime.now();
+    final day = DateTime.utc(now.year, now.month, now.day);
+    final reviewed = _parseReview(lastReviewed);
+    return !reviewed.isAfter(day) && day.difference(reviewed).inDays <= 90;
+  }
+
+  bool canAccess({DateTime? today}) =>
+      status == 'active' && isReviewCurrent(today: today);
+
   Map<String, Object> toJson() => {
         'key': key,
         'name': name,
@@ -83,7 +95,11 @@ DateTime _parseReview(String value) {
   return DateTime.utc(parsed.year, parsed.month, parsed.day);
 }
 
-List<NovelSourceDescriptor> decodeNovelCatalog(List<int> bytes, {DateTime? today}) {
+List<NovelSourceDescriptor> decodeNovelCatalog(List<int> bytes, {DateTime? today}) =>
+    _decodeNovelCatalog(bytes, today: today, allowExpiredForDisplay: false);
+
+List<NovelSourceDescriptor> _decodeNovelCatalog(List<int> bytes,
+    {DateTime? today, required bool allowExpiredForDisplay}) {
   if (bytes.length > maxNovelCatalogBytes) {
     throw const FormatException('Catalog exceeds 256 KiB');
   }
@@ -119,7 +135,7 @@ List<NovelSourceDescriptor> decodeNovelCatalog(List<int> bytes, {DateTime? today
         !['opds1', 'opds2', 'chapter-json'].contains(format) ||
         !['active', 'disabled'].contains(status) ||
         entry['checkMode'] != 'manual' || date.isAfter(day) ||
-        (status == 'active' && day.difference(date).inDays > 90)) {
+        (!allowExpiredForDisplay && status == 'active' && day.difference(date).inDays > 90)) {
       throw const FormatException('Invalid or stale source descriptor');
     }
     sources.add(NovelSourceDescriptor(
@@ -145,7 +161,11 @@ class NovelCatalogStore {
     if (await file.length() > maxNovelCatalogBytes) {
       throw const FormatException('Catalog exceeds 256 KiB');
     }
-    return decodeNovelCatalog(await file.readAsBytes(), today: today);
+    // Local storage may have been valid when imported but expire later.
+    // Keep its original metadata, including review dates; never treat an
+    // expired source as reviewed or weaken the strict import/network decoder.
+    return _decodeNovelCatalog(await file.readAsBytes(), today: today,
+        allowExpiredForDisplay: true);
   }
 
   Future<void> replace(List<int> bytes, {DateTime? today}) async {

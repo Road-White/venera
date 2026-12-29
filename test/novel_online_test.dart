@@ -9,12 +9,12 @@ import 'package:venera/foundation/novel/online.dart';
 import 'package:venera/pages/novel/catalog_page.dart';
 import 'package:venera/pages/novel/online_page.dart';
 
-final date = DateTime.utc(2026, 12, 30);
-NovelSourceDescriptor source({String status = 'active'}) => NovelSourceDescriptor(
+final date = DateTime.now();
+NovelSourceDescriptor source({String status = 'active', String? reviewed}) => NovelSourceDescriptor(
   key: 'fixture', name: 'Original fiction', version: '1.0.0',
   catalogUrl: Uri.parse('https://example.org/books.json'), format: 'chapter-json',
   rightsUrl: Uri.parse('https://example.org/terms'), status: status,
-  lastReviewed: '2026-12-29',
+  lastReviewed: reviewed ?? date.toIso8601String().substring(0, 10),
 );
 List<int> config(NovelSourceDescriptor entry) => utf8.encode(jsonEncode({
   'schemaVersion': 1, 'sources': [entry.toJson()],
@@ -91,7 +91,7 @@ void main() {
     }
     for (final c in [OnlineNovelClient(source(status: 'disabled'), today: date,
       fetch: (_) async => throw StateError('unexpected fetch')),
-      OnlineNovelClient(source(), today: DateTime.utc(2027, 12, 30),
+      OnlineNovelClient(source(), today: date.add(const Duration(days: 91)),
       fetch: (_) async => throw StateError('unexpected fetch'))]) {
       await expectLater(c.books(consent: true), throwsFormatException);
     }
@@ -167,8 +167,10 @@ void main() {
     expect(entry.page, 4);
     expect(entry.chapterId, 'c1');
     expect(entry.favorite, isTrue);
-    expect(entry.resolveSource([source()]).key, 'fixture');
-    expect(() => entry.resolveSource([source(status: 'disabled')]), throwsFormatException);
+    expect(entry.resolveSource([source()], today: date).key, 'fixture');
+    expect(() => entry.resolveSource([source(status: 'disabled')], today: date), throwsFormatException);
+    expect(() => entry.resolveSource([source(reviewed: '2000-01-01')], today: date),
+      throwsFormatException);
     final copy = await reopened.load(source(), book);
     expect(copy.page, 4);
     expect((await reopened.directory.list().toList()).length, 1);

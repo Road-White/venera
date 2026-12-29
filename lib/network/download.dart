@@ -17,6 +17,7 @@ import 'package:venera/utils/io.dart';
 import 'package:zip_flutter/zip_flutter.dart';
 
 import 'file_downloader.dart';
+import 'image_download_plan.dart';
 
 abstract class DownloadTask with ChangeNotifier {
   /// 0-1
@@ -102,6 +103,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
 
   @override
   void cancel() {
+    _resumeGeneration++;
     _isRunning = false;
     LocalManager().removeTask(this);
     var local = LocalManager().find(id, comicType);
@@ -144,6 +146,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     if (isPaused) {
       return;
     }
+    _resumeGeneration++;
     _isRunning = false;
     _message = "Paused";
     _currentSpeed = 0;
@@ -165,6 +168,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   double get progress => _totalCount == 0 ? 0 : _downloadedCount / _totalCount;
 
   bool _isRunning = false;
+  int _resumeGeneration = 0;
 
   bool _isError = false;
 
@@ -193,6 +197,9 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       (appdata.settings["downloadThreads"] as num).toInt();
 
   void _scheduleTasks() {
+    if (!_isRunning || _images == null || _chapter >= _images!.length) return;
+    final generation = _resumeGeneration;
+    final chapter = _chapter;
     var images = _images![_images!.keys.elementAt(_chapter)]!;
     var downloading = 0;
     for (var i = _index; i < images.length; i++) {
@@ -230,7 +237,8 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       );
       tasks[i] = task;
       task.wait().then((task) {
-        if (task.isComplete) {
+        if (task.isComplete && _isRunning && generation == _resumeGeneration &&
+            chapter == _chapter && identical(tasks[i], task)) {
           _scheduleTasks();
         }
       });
@@ -241,6 +249,8 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
   @override
   void resume() async {
     if (_isRunning) return;
+    final generation = ++_resumeGeneration;
+    bool running() => _isRunning && generation == _resumeGeneration;
     _isError = false;
     _message = "Resuming...";
     _isRunning = true;
@@ -258,7 +268,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
           return r.data;
         }
       });
-      if (!_isRunning) {
+      if (!running()) {
         return;
       }
       if (res.error) {
@@ -281,6 +291,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         }
         path = dir.path;
       } catch (e, s) {
+        if (!running()) return;
         Log.error("Download", e.toString(), s);
         _setError("Error: $e");
         return;
@@ -288,6 +299,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
     }
 
     await LocalManager().saveCurrentDownloadingTasks();
+    if (!running()) return;
 
     if (_cover == null) {
       _message = "Downloading cover...";
@@ -308,6 +320,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         file.writeAsBytesSync(data);
         return "file://${file.path}";
       });
+      if (!running()) return;
       if (res.error) {
         Log.error("Download", res.errorMessage!);
         _setError("Error: ${res.errorMessage}");
@@ -319,71 +332,53 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       await LocalManager().saveCurrentDownloadingTasks();
     }
 
-    if (_images == null) {
-      if (comic!.chapters == null) {
-        _message = "Fetching image list...";
-        notifyListeners();
-        var res = await _runWithRetry(() async {
-          var r = await source.loadComicPages!(comicId, null);
-          if (r.error) {
-            throw r.errorMessage!;
-          } else {
-            return r.data;
-          }
-        });
-        if (!_isRunning) {
-          return;
-        }
-        if (res.error) {
-          Log.error("Download", res.errorMessage!);
-          _setError("Error: ${res.errorMessage}");
-          return;
-        } else {
-          _images = {'': res.data};
-          _totalCount = _images!['']!.length;
-        }
-      } else {
-        _images = {};
+    if (!running()) return;
+    try {
+      final expected = requestedImageChapters(
+        comic!.chapters?.allChapters.keys, chapters,
+      );
+      if (!isCompleteImagePlan(_images, expected) ||
+          !validImageCursor(_images!, _chapter, _index, _downloadedCount)) {
+        // Previous versions could persist an incomplete plan after a failed
+        // list fetch; reset the cursor, never mark missing chapters complete.
+        _images = null;
+        _chapter = 0;
+        _index = 0;
+        _downloadedCount = 0;
         _totalCount = 0;
-        int cpCount = 0;
-        int totalCpCount =
-            chapters?.length ?? comic!.chapters!.allChapters.length;
-        for (var i in comic!.chapters!.allChapters.keys) {
-          if (chapters != null && !chapters!.contains(i)) {
-            continue;
-          }
-          if (_images![i] != null) {
-            _totalCount += _images![i]!.length;
-            continue;
-          }
-          _message = "Fetching image list ($cpCount/$totalCpCount)...";
-          notifyListeners();
-          var res = await _runWithRetry(() async {
-            var r = await source.loadComicPages!(comicId, i);
-            if (r.error) {
-              throw r.errorMessage!;
-            } else {
-              return r.data;
-            }
-          });
-          if (!_isRunning) {
-            return;
-          }
-          if (res.error) {
-            Log.error("Download", res.errorMessage!);
-            _setError("Error: ${res.errorMessage}");
-            return;
-          } else {
-            _images![i] = res.data;
-            _totalCount += _images![i]!.length;
-          }
-        }
+        final plan = await collectImagePlan(
+          expected: expected, running: running,
+          fetch: (id, position, total) async {
+            _message = "Fetching image list (${position + 1}/$total)...";
+            notifyListeners();
+            final res = await _runWithRetry(() async {
+              if (!running()) throw const DownloadPlanInterrupted();
+              final result = await source.loadComicPages!(comicId,
+                comic!.chapters == null ? null : id);
+              if (!running()) throw const DownloadPlanInterrupted();
+              if (result.error) throw result.errorMessage!;
+              return checkedImageList(result.data);
+            });
+            if (res.error) throw res.errorMessage!;
+            return res.data;
+          },
+        );
+        if (!running()) return;
+        _images = plan;
       }
+      _totalCount = _images!.values.fold(0, (sum, pages) => sum + pages.length);
       _message = "$_downloadedCount/$_totalCount";
       notifyListeners();
       await LocalManager().saveCurrentDownloadingTasks();
+    } on DownloadPlanInterrupted {
+      return;
+    } catch (e, s) {
+      if (!running()) return;
+      Log.error("Download", e.toString(), s);
+      _setError("Error: $e");
+      return;
     }
-
+    if (!running()) return;
     while (_chapter < _images!.length) {
       var images = _images![_images!.keys.elementAt(_chapter)]!;
       tasks.clear();
@@ -391,7 +386,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
         _scheduleTasks();
         var task = tasks[_index]!;
         await task.wait();
-        if (isPaused) {
+        if (!running()) {
           return;
         }
         if (task.error != null) {
@@ -408,6 +403,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       _chapter++;
     }
 
+    if (!running()) return;
     LocalManager().completeTask(this);
     stopRecorder();
   }
@@ -498,7 +494,7 @@ class ImagesDownloadTask extends DownloadTask with _TransferSpeedMixin {
       chapters: comic!.chapters,
       cover: File(_cover!.split("file://").last).name,
       comicType: ComicType(source.key.hashCode),
-      downloadedChapters: chapters ?? comic?.chapters?.ids.toList() ?? [],
+      downloadedChapters: comic!.chapters == null ? [] : _images!.keys.toList(),
       createdAt: DateTime.now(),
     );
   }
@@ -520,6 +516,8 @@ Future<Res<T>> _runWithRetry<T>(Future<T> Function() task,
   for (var i = 0; i < retry; i++) {
     try {
       return Res(await task());
+    } on DownloadPlanInterrupted {
+      rethrow;
     } catch (e) {
       if (i == retry - 1) {
         return Res.error(e.toString());
@@ -559,6 +557,14 @@ class _ImageDownloadWrapper {
 
   void cancel() {
     isCancelled = true;
+    _finishWaiters();
+  }
+
+  void _finishWaiters() {
+    for (final completer in completers) {
+      if (!completer.isCompleted) completer.complete(this);
+    }
+    completers.clear();
   }
 
   var completers = <Completer<_ImageDownloadWrapper>>[];
@@ -579,13 +585,13 @@ class _ImageDownloadWrapper {
           var fileType = detectFileType(p.imageBytes!);
           var file = saveTo.joinFile("$index${fileType.ext}");
           await file.writeAsBytes(p.imageBytes!);
+          if (isCancelled) return;
           isComplete = true;
-          for (var c in completers) {
-            c.complete(this);
-          }
-          completers.clear();
+          _finishWaiters();
+          return;
         }
       }
+      if (!isCancelled) throw const FormatException('Image stream ended without content');
     } catch (e, s) {
       if (isCancelled) {
         return;
@@ -597,16 +603,12 @@ class _ImageDownloadWrapper {
         return;
       }
       error = e.toString();
-      for (var c in completers) {
-        if (!c.isCompleted) {
-          c.complete(this);
-        }
-      }
+      _finishWaiters();
     }
   }
 
   Future<_ImageDownloadWrapper> wait() {
-    if (isComplete) {
+    if (isComplete || isCancelled || error != null) {
       return Future.value(this);
     }
     var c = Completer<_ImageDownloadWrapper>();

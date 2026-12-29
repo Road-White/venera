@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:venera/pages/novel/novel_widgets.dart';
 import 'package:venera/foundation/novel/store.dart';
 import 'package:venera/foundation/novel/catalog.dart';
+import 'package:venera/foundation/novel/online.dart';
+import 'package:venera/foundation/novel/online_shelf.dart';
+import 'package:venera/pages/novel/online_page.dart';
 import 'package:venera/pages/novel/catalog_page.dart';
 import 'package:venera/utils/io.dart';
 
@@ -18,6 +21,8 @@ class NovelLibraryPage extends StatefulWidget {
 
 class _NovelLibraryPageState extends State<NovelLibraryPage> {
   List<NovelBook> _books = [];
+  List<OnlineShelfEntry> _online = [];
+  OnlineShelfStore get _shelf => OnlineShelfStore(widget.store.directory);
   String _query = '';
   bool _busy = true;
   String? _error;
@@ -32,6 +37,8 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
     try {
       final books = await widget.store.listBooks();
       if (mounted) setState(() { _books = books; _error = null; });
+      final online = await _shelf.list();
+      if (mounted) setState(() => _online = online);
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } finally {
@@ -96,8 +103,29 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
     }
   }
 
+  Future<void> _openOnline(OnlineShelfEntry entry) async {
+    setState(() => _busy = true);
+    try {
+      final sources = await NovelCatalogStore(widget.store.directory).load();
+      final source = entry.resolveSource(sources);
+      if (!mounted) return;
+      await openOnlineBook(context, OnlineNovelClient(source), entry.book, shelf: _shelf);
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+    } finally { await _reload(); }
+  }
+
+  Future<void> _toggleOnline(OnlineShelfEntry entry) async {
+    setState(() => _busy = true);
+    try { await _shelf.save(entry.copyWith(favorite: !entry.favorite)); }
+    catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+    } finally { await _reload(); }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final online = _online.where((b) => '${b.book.title} ${b.book.author}'.toLowerCase().contains(_query.toLowerCase()));
     final books = _books.where((b) => b.title.toLowerCase().contains(_query.toLowerCase()));
     return Scaffold(
       appBar: novelAppbar(context, Text(_label(context, 'Novel library', '小说书架')),
@@ -137,7 +165,7 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
               padding: const EdgeInsets.all(12),
               child: Text(_error!),
             ),
-          if (!_busy && _error == null && books.isEmpty)
+          if (!_busy && _error == null && books.isEmpty && online.isEmpty)
             Padding(
               padding: const EdgeInsets.all(16),
               child: Text(_label(context, 'Import a local TXT or browse Novel sources to read online.', '导入本地 TXT 或打开小说来源在线阅读。')),
@@ -145,6 +173,17 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
           Expanded(
             child: ListView(
               children: [
+                if (online.isNotEmpty) ListTile(title: Text(_label(context, 'Online novels', '在线小说'))),
+                for (final entry in online)
+                  ListTile(leading: const NovelCover(online: true),
+                    title: Text(entry.book.title),
+                    subtitle: Text(entry.chapterId == null ? entry.book.author : '${entry.book.author} · ${_label(context, "Page", "页")} ${entry.page + 1}'),
+                    onTap: _busy ? null : () => _openOnline(entry),
+                    trailing: IconButton(tooltip: _label(context, 'Toggle online favorite', '切换在线收藏'),
+                      onPressed: _busy ? null : () => _toggleOnline(entry),
+                      icon: Icon(entry.favorite ? Icons.star : Icons.star_border))),
+                if (online.isNotEmpty && books.isNotEmpty)
+                  ListTile(title: Text(_label(context, 'Local novels', '本地小说'))),
                 for (final book in books)
                   ListTile(
                     leading: const NovelCover(),
@@ -175,11 +214,15 @@ class NovelReaderPage extends StatefulWidget {
     required this.pages,
     required this.initialPage,
     required this.onProgress,
+    this.previousChapter,
+    this.nextChapter,
   });
   final String title;
   final List<String> pages;
   final int initialPage;
   final Future<void> Function(int) onProgress;
+  final VoidCallback? previousChapter;
+  final VoidCallback? nextChapter;
 
   @override
   State<NovelReaderPage> createState() => _NovelReaderPageState();
@@ -288,6 +331,10 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                 children: [
+                  if (widget.previousChapter != null)
+                    IconButton(tooltip: _label(context, 'Previous chapter', '上一章'),
+                      onPressed: _saving ? null : widget.previousChapter,
+                      icon: const Icon(Icons.skip_previous)),
                   IconButton(
                     tooltip: _label(context, 'Previous page', '上一页'),
                     onPressed: _saving || _page == 0 ? null : () => _move(_page - 1),
@@ -302,6 +349,10 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                     onPressed: _saving || _page == widget.pages.length - 1 ? null : () => _move(_page + 1),
                     icon: const Icon(Icons.chevron_right),
                   ),
+                  if (widget.nextChapter != null)
+                    IconButton(tooltip: _label(context, 'Next chapter', '下一章'),
+                      onPressed: _saving ? null : widget.nextChapter,
+                      icon: const Icon(Icons.skip_next)),
                 ],
               ),
             ),

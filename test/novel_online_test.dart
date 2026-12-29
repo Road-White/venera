@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:venera/foundation/novel/online_shelf.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:venera/foundation/novel/catalog.dart';
 import 'package:venera/foundation/novel/online.dart';
@@ -116,7 +117,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'https://example.org/index.json');
     await tester.tap(find.text('Fetch configuration'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400)); // confirmation stays busy behind dialog
     expect(calls, 1);
     expect(find.text('Replace source catalog?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
@@ -126,10 +128,49 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'https://example.org/index.json');
     await tester.tap(find.text('Fetch configuration'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400)); // confirmation stays busy behind dialog
     await tester.tap(find.text('Import'));
     await tester.pumpAndSettle();
     expect((await store.load(today: date)).single.key, 'fixture');
+  });
+
+  test('online shelf stores metadata and page, validates changed source', () async {
+    final dir = await Directory.systemTemp.createTemp('online-shelf-test');
+    addTearDown(() => dir.delete(recursive: true));
+    final shelf = OnlineShelfStore(dir);
+    final book = decodeOnlineBooks(books(), source().catalogUrl).single;
+    final initial = await shelf.load(source(), book);
+    expect(initial.chapterId, isNull);
+    await shelf.save(initial.copyWith(chapterId: 'c1', page: 4, favorite: true));
+    final reopened = OnlineShelfStore(dir);
+    final entry = (await reopened.list()).single;
+    expect(entry.page, 4);
+    expect(entry.chapterId, 'c1');
+    expect(entry.favorite, isTrue);
+    expect(entry.resolveSource([source()]).key, 'fixture');
+    expect(() => entry.resolveSource([source(status: 'disabled')]), throwsFormatException);
+    final copy = await reopened.load(source(), book);
+    expect(copy.page, 4);
+    expect((await reopened.directory.list().toList()).length, 1);
+    expect(await reopened.directory.list().every((entity) => entity.path.endsWith('.json')), isTrue);
+  });
+
+  testWidgets('themed navigation fits narrow light and dark layouts', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    for (final brightness in [Brightness.light, Brightness.dark]) {
+      final theme = ThemeData(brightness: brightness, useMaterial3: true);
+      await tester.pumpWidget(MaterialApp(theme: theme, home: OnlineNovelPage(
+        client: OnlineNovelClient(source(), today: date))));
+      await tester.pumpAndSettle();
+      expect(find.text('Original fiction'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.decoration?.fillColor, theme.colorScheme.surfaceContainer);
+    }
   });
 
   testWidgets('online title search and chapter reading without local import', (tester) async {
@@ -140,6 +181,7 @@ void main() {
         case '/books.json': return books();
         case '/toc.json': return chapters();
         case '/chapter1.txt': return utf8.encode('The dawn arrived.');
+        case '/chapter2.txt': return utf8.encode('The river glowed.');
         default: throw StateError('Unexpected fetch');
       }
     });
@@ -160,16 +202,27 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Test Author');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Window at Dawn'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.text('Chapter Two'), findsOneWidget);
     expect(urls, ['/books.json', '/toc.json']);
     await tester.tap(find.text('Chapter One'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.text('The dawn arrived.'), findsOneWidget);
     expect(urls, ['/books.json', '/toc.json', '/chapter1.txt']);
+    await tester.tap(find.byTooltip('Next chapter'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Access online source?'), findsOneWidget);
+    expect(urls, ['/books.json', '/toc.json', '/chapter1.txt']);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('The river glowed.'), findsOneWidget);
+    expect(urls, ['/books.json', '/toc.json', '/chapter1.txt', '/chapter2.txt']);
   });
 }

@@ -101,8 +101,11 @@ pinning, TLS verification, no redirect/proxy/compression, 15s request timeout,
 2 MiB metadata, up to 200 books and 2000 chapters and 1 MiB per chapter.
 No automatic background access, scraping or executable source rules. Search
 currently filters the loaded catalog rather than querying a remote search API;
-page positions are session-only in the chapter list. Persistent online shelf,
-chapter navigation and source compatibility improvements are follow-up work.
+online books appear in the same library once read or favorited; only metadata,
+source identity, last chapter ID and logical page persist in a separate atomic
+online shelf. A removed/changed/disabled source cannot be reopened; consent
+is required on every TOC/read request and previous/next chapter navigation.
+Remote search and broader source compatibility are follow-up work.
 Existing local TXT and OPDS flow are retained.
 
 Unit/widget tests use original fixture text with no outside requests. The
@@ -115,5 +118,5 @@ The local library, source manager, online catalog, chapter list and reader now
 reuse Venera’s `Appbar` with shadow style; search inputs, book placeholders and
 source actions use the app theme’s surface/secondary containers and tonal
 buttons (no independent fixed palette). Local/online glyphs are placeholders,
-not remote covers. Remaining work includes persistent online reading state and
-measuring the layouts on both mobile platforms, including dark mode.
+not remote covers. Remaining work includes measuring the layouts on both mobile platforms,
+including dark mode.

@@ -4,6 +4,7 @@ import 'package:venera/foundation/novel/catalog.dart';
 import 'package:venera/foundation/novel/opds_preview.dart';
 import 'package:venera/foundation/novel/store.dart';
 import 'package:venera/foundation/novel/online.dart';
+import 'package:venera/foundation/novel/online_shelf.dart';
 import 'package:venera/pages/novel/online_page.dart';
 import 'package:venera/utils/io.dart';
 
@@ -133,7 +134,8 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
     final client = widget.onlineClient?.call(source) ?? OnlineNovelClient(source);
     if (!mounted) return;
     await Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (_) => OnlineNovelPage(client: client),
+      builder: (_) => OnlineNovelPage(client: client,
+        shelf: widget.bookStore == null ? null : OnlineShelfStore(widget.bookStore!.directory)),
     ));
   }
 

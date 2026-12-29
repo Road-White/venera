@@ -2,6 +2,7 @@
 """Black-box test of the real release APK on the isolated API35 AVD."""
 import datetime
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -185,6 +186,53 @@ def run_catalog_test(out):
     shot(out, "preview-cancelled")
 
 
+def run_online_test(out, ref):
+    """Exercise the production HTTPS transport on our own public original fixture."""
+    if not re.fullmatch(r"[0-9a-f]{40}", ref):
+        raise AssertionError("Expected pinned Git commit for online fixture")
+    url = f"https://raw.githubusercontent.com/Road-White/venera/{ref}/examples/novel-source/index-ci.json"
+    tap_label(out, "43-url-import", "Import source URL")
+    wait_label(out, "44-url-dialog", "Import source URL")
+    adb("shell", "input", "text", url)
+    tap_label(out, "45-fetch-config", "Fetch configuration")
+    wait_label(out, "46-replace-online", "Replace source catalog?", timeout=45)
+    tap_label(out, "47-confirm-online", "Import")
+    wait_label(out, "48-online-source", "CI online sample")
+    tap_label(out, "49-browse-online", "Browse online novels")
+    tap_label(out, "50-load-online", "Load online catalog")
+    wait_label(out, "51-fetch-consent", "Access online source?")
+    tap_label(out, "52-consent", "Continue")
+    tap_label(out, "53-online-book", "窗前的黎明")
+    tap_label(out, "54-toc-consent", "Continue")
+    tap_label(out, "55-chapter-one", "第一章：微光")
+    tap_label(out, "56-text-consent", "Continue")
+    wait_label(out, "57-page", "1 / 1")
+    wait_label(out, "58-original-body", "第一章　微光")
+    shot(out, "online-chapter-one")
+    tap_label(out, "59-next-chapter", "Next chapter")
+    tap_label(out, "60-next-consent", "Continue")
+    wait_label(out, "61-page", "1 / 1")
+    wait_label(out, "62-original-body", "第二章　归途")
+    shot(out, "online-chapter-two")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tap_label(out, "63-favorite", "Toggle online favorite")
+    shot(out, "online-favorite-before-restart")
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    tap_label(out, "64-relaunch-online", "Novel library")
+    tap_label(out, "65-saved-online-book", "窗前的黎明")
+    tap_label(out, "66-toc-resume-consent", "Continue")
+    wait_label(out, "67-saved-chapter", "Continue at page 1")
+    tap_label(out, "68-reopen-chapter-two", "第二章：归途")
+    tap_label(out, "69-resume-text-consent", "Continue")
+    wait_label(out, "70-resumed-text", "第二章　归途")
+    shot(out, "online-chapter-restored")
+    (out / "online-result.txt").write_text(
+        f"PASS: actual public HTTPS import, online catalog, TOC, chapter text, "
+        f"next chapter, and saved book/chapter reopen after restart. Source ref: {ref}\\n"
+    )
+
+
 def verify_app_log(data):
     text = data.decode("utf-8", errors="replace")
     if f"ANR in {PACKAGE}" in text:
@@ -223,6 +271,11 @@ def run(out):
     wait_label(out, "14-restored-page", "2 / 2")
     shot(out, "reader-restored-page")
     run_catalog_test(out)
+    online_ref = os.environ.get('VENERA_ONLINE_FIXTURE_REF')
+    if online_ref:
+        run_online_test(out, online_ref)
+    else:
+        (out / 'online-result.txt').write_text('NOT RUN: no authorized pinned fixture ref provided\\n')
     log = adb("logcat", "-d", "-v", "threadtime", timeout=60)
     (out / "logcat.txt").write_bytes(log)
     verify_app_log(log)

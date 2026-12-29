@@ -58,8 +58,10 @@ def make_source(ipa, repository, tag, commit, signing_report, entitlements=None)
         raise ValueError("unsupported privacy declaration requires review")
     website = f"https://github.com/{repository}"
     icon = f"https://raw.githubusercontent.com/{repository}/{commit}/assets/app_icon.png"
+    digest = hashlib.sha256()
     with ipa.open("rb") as f:
-        digest = hashlib.file_digest(f, "sha256").hexdigest()
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
     return {
         "name": "Venera Personal",
         "subtitle": "Personal builds of Venera for AltStore Classic",
@@ -78,7 +80,7 @@ def make_source(ipa, repository, tag, commit, signing_report, entitlements=None)
                 "date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                 "downloadURL": f"{website}/releases/download/{tag}/{ipa.name}",
                 "size": ipa.stat().st_size,
-                "sha256": digest,
+                "sha256": digest.hexdigest(),
                 "minOSVersion": minimum,
             }],
             "appPermissions": {"entitlements": entitlement_keys, "privacy": privacy},

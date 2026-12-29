@@ -6,11 +6,11 @@ import 'package:venera/foundation/novel/catalog.dart';
 import 'package:venera/foundation/novel/opds_preview.dart';
 import 'package:venera/pages/novel/catalog_page.dart';
 
-NovelSourceDescriptor source(String status) => NovelSourceDescriptor(
-  key: 'fixture', name: 'Original test source', version: '1.0.0',
+NovelSourceDescriptor source(String status, {String key = 'fixture', String? reviewed}) => NovelSourceDescriptor(
+  key: key, name: 'Original test source', version: '1.0.0',
   catalogUrl: Uri.parse('https://example.org/catalog'), format: 'opds2',
   rightsUrl: Uri.parse('https://example.org/terms'), status: status,
-  lastReviewed: '2026-12-28',
+  lastReviewed: reviewed ?? DateTime.now().toIso8601String().substring(0, 10),
 );
 
 class FixtureCatalogStore extends NovelCatalogStore {
@@ -49,6 +49,33 @@ void main() {
     expect(calls, 1);
     expect(find.text('Original title'), findsOneWidget);
     expect(find.text('Original author'), findsOneWidget);
+  });
+
+  testWidgets('expired source remains labelled but fresh sources can still preview', (tester) async {
+    var calls = 0;
+    await tester.pumpWidget(MaterialApp(home: NovelCatalogPage(
+      store: FixtureCatalogStore([
+        source('active', key: 'expired', reviewed: '2000-01-01'),
+        source('active'),
+      ]),
+      previewLoader: (entry) async {
+        calls++;
+        expect(entry.key, 'fixture');
+        return const OpdsPreview([OpdsPublication('Original title', [])], false);
+      },
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('Review expired. Import an updated catalog.'), findsOneWidget);
+    final button = find.text('Preview metadata');
+    await tester.scrollUntilVisible(button, 180,
+      scrollable: find.descendant(of: find.byType(ListView),
+        matching: find.byType(Scrollable)).first);
+    expect(button, findsOneWidget);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Preview once'));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
   });
 
   testWidgets('disabled source offers no preview action', (tester) async {

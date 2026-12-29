@@ -11,7 +11,11 @@ FIXTURE = dict(key="fixture",name="Test fixture",version="1.0.0",
 
 class CatalogTests(unittest.TestCase):
     def test_valid_schema(self):
-        validate({"schemaVersion":1,"sources":[FIXTURE]},TODAY)
+        for fmt in ("opds1", "opds2", "chapter-json"):
+            with self.subTest(format=fmt):
+                validate({"schemaVersion":1,"sources":[dict(FIXTURE,format=fmt)]},TODAY)
+        with self.assertRaises(ValueError):
+            validate({"schemaVersion":1,"sources":[dict(FIXTURE,format="javascript")]},TODAY)
 
     def test_duplicate_and_credentials_rejected(self):
         for items in ([FIXTURE,FIXTURE],[dict(FIXTURE,catalogUrl="https://user:pass@example.org/catalog")]):

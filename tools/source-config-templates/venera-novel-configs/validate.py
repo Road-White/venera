@@ -70,7 +70,7 @@ def validate(catalog, today):
     for entry in catalog["sources"]:
         common_entry(entry, seen, today)
         https_url(entry["catalogUrl"])
-        if entry.get("format") not in ("opds1", "opds2"):
+        if entry.get("format") not in ("opds1", "opds2", "chapter-json"):
             raise ValueError("Unsupported catalog format")
         if entry.get("checkMode") != "manual":
             raise ValueError("Only manual review is supported, no automated requests")

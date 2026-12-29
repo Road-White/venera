@@ -1,0 +1,316 @@
+import 'package:flutter/material.dart';
+import 'package:venera/foundation/novel/store.dart';
+import 'package:venera/foundation/novel/catalog.dart';
+import 'package:venera/pages/novel/catalog_page.dart';
+import 'package:venera/utils/io.dart';
+
+String _label(BuildContext context, String en, String zh) =>
+    Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
+
+class NovelLibraryPage extends StatefulWidget {
+  const NovelLibraryPage({super.key, required this.store});
+  final NovelStore store;
+
+  @override
+  State<NovelLibraryPage> createState() => _NovelLibraryPageState();
+}
+
+class _NovelLibraryPageState extends State<NovelLibraryPage> {
+  List<NovelBook> _books = [];
+  String _query = '';
+  bool _busy = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  Future<void> _reload() async {
+    try {
+      final books = await widget.store.listBooks();
+      if (mounted) setState(() { _books = books; _error = null; });
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _import() async {
+    setState(() => _busy = true);
+    try {
+      final selected = await selectFile(ext: ['txt', 'TXT']);
+      if (selected == null) return;
+      if (await File(selected.path).length() > NovelStore.maxBytes) {
+        throw const FormatException('TXT exceeds the 5 MiB import limit');
+      }
+      await widget.store.importBook(
+        selected.name.replaceFirst(RegExp(r'\.txt$', caseSensitive: false), ''),
+        await selected.readAsBytes(),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      await _reload();
+    }
+  }
+
+  Future<void> _toggle(NovelBook book) async {
+    setState(() => _busy = true);
+    try {
+      await widget.store.save(book.copyWith(favorite: !book.favorite));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      await _reload();
+    }
+  }
+
+  Future<void> _open(NovelBook book) async {
+    setState(() => _busy = true);
+    try {
+      final pages = await widget.store.readPages(book);
+      if (!mounted) return;
+      if (pages.isEmpty) throw const FormatException('Novel text is empty');
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => NovelReaderPage(
+          title: book.title,
+          pages: pages,
+          initialPage: book.page,
+          onProgress: (page) => widget.store.save(book.copyWith(page: page)),
+        ),
+      ));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      await _reload();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final books = _books.where((b) => b.title.toLowerCase().contains(_query.toLowerCase()));
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_label(context, 'Novel library', '小说书架')),
+        actions: [
+          IconButton(
+            tooltip: _label(context, 'Novel sources', '小说来源'),
+            onPressed: _busy ? null : () async {
+              await Navigator.of(context).push<void>(MaterialPageRoute(
+                builder: (_) => NovelCatalogPage(
+                  store: NovelCatalogStore(widget.store.directory),
+                  bookStore: widget.store,
+                ),
+              ));
+              if (mounted) await _reload();
+            },
+            icon: const Icon(Icons.list_alt),
+          ),
+          IconButton(
+            tooltip: _label(context, 'Import TXT', '导入 TXT'),
+            onPressed: _busy ? null : _import,
+            icon: const Icon(Icons.file_open),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: TextField(
+              decoration: InputDecoration(
+                labelText: _label(context, 'Search titles', '搜索书名'),
+                prefixIcon: const Icon(Icons.search),
+              ),
+              onChanged: (value) => setState(() => _query = value),
+            ),
+          ),
+          if (_busy) const LinearProgressIndicator(),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text(_error!),
+            ),
+          if (!_busy && _error == null && books.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(_label(context, 'Import a local UTF-8 TXT novel to begin.', '导入本地 UTF-8 TXT 小说开始阅读。')),
+            ),
+          Expanded(
+            child: ListView(
+              children: [
+                for (final book in books)
+                  ListTile(
+                    title: Text(book.title),
+                    subtitle: Text('${_label(context, "Page", "页")} ${book.page + 1}'),
+                    onTap: _busy ? null : () => _open(book),
+                    trailing: IconButton(
+                      tooltip: _label(context, 'Toggle favorite', '切换收藏'),
+                      onPressed: _busy ? null : () => _toggle(book),
+                      icon: Icon(book.favorite ? Icons.star : Icons.star_border),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Text is selectable and respects text scaling; logical pages persist across
+/// font-size changes. Page changes are awaited before navigating again.
+class NovelReaderPage extends StatefulWidget {
+  const NovelReaderPage({
+    super.key,
+    required this.title,
+    required this.pages,
+    required this.initialPage,
+    required this.onProgress,
+  });
+  final String title;
+  final List<String> pages;
+  final int initialPage;
+  final Future<void> Function(int) onProgress;
+
+  @override
+  State<NovelReaderPage> createState() => _NovelReaderPageState();
+}
+
+class _NovelReaderPageState extends State<NovelReaderPage> {
+  late int _page;
+  double _fontSize = 20;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _page = widget.pages.isEmpty ? 0 : widget.initialPage.clamp(0, widget.pages.length - 1).toInt();
+  }
+
+  Future<void> _move(int page) async {
+    if (_saving || page < 0 || page >= widget.pages.length || page == _page) return;
+    setState(() => _saving = true);
+    try {
+      await widget.onProgress(page);
+      if (mounted) setState(() => _page = page);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _search() async {
+    var query = '';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(_label(context, 'Find text', '查找文字')),
+        content: TextField(
+          autofocus: true,
+          onChanged: (value) => query = value,
+          onSubmitted: (value) => Navigator.pop(dialogContext, value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, query),
+            child: Text(_label(context, 'Find', '查找')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || result == null || result.trim().isEmpty) return;
+    final needle = result.trim().toLowerCase();
+    for (var i = 1; i <= widget.pages.length; i++) {
+      final candidate = (_page + i) % widget.pages.length;
+      if (widget.pages[candidate].toLowerCase().contains(needle)) {
+        await _move(candidate);
+        return;
+      }
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_label(context, 'No matching page', '未找到匹配页')),
+      ));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.pages.isEmpty) {
+      return Scaffold(appBar: AppBar(title: Text(widget.title)));
+    }
+    return PopScope(
+      canPop: !_saving,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(widget.title),
+          actions: [
+            IconButton(
+              tooltip: _label(context, 'Find text', '查找文字'),
+              onPressed: _saving ? null : _search,
+              icon: const Icon(Icons.search),
+            ),
+            IconButton(
+              tooltip: _label(context, 'Smaller text', '缩小文字'),
+              onPressed: _fontSize <= 14 ? null : () => setState(() => _fontSize -= 2),
+              icon: const Icon(Icons.text_decrease),
+            ),
+            IconButton(
+              tooltip: _label(context, 'Larger text', '放大文字'),
+              onPressed: _fontSize >= 32 ? null : () => setState(() => _fontSize += 2),
+              icon: const Icon(Icons.text_increase),
+            ),
+          ],
+        ),
+        body: Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                key: ValueKey(_page),
+                padding: const EdgeInsets.all(24),
+                child: SelectableText(widget.pages[_page],
+                  style: TextStyle(fontSize: _fontSize, height: 1.65)),
+              ),
+            ),
+            SafeArea(
+              top: false,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  IconButton(
+                    tooltip: _label(context, 'Previous page', '上一页'),
+                    onPressed: _saving || _page == 0 ? null : () => _move(_page - 1),
+                    icon: const Icon(Icons.chevron_left),
+                  ),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text('${_page + 1} / ${widget.pages.length}'),
+                  ),
+                  IconButton(
+                    tooltip: _label(context, 'Next page', '下一页'),
+                    onPressed: _saving || _page == widget.pages.length - 1 ? null : () => _move(_page + 1),
+                    icon: const Icon(Icons.chevron_right),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

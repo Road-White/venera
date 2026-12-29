@@ -1,0 +1,142 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:venera/utils/io.dart' show FilePath, writeStringAtomic;
+
+/// A bounded, stable logical page. It is independent of font size and device
+/// width, so a saved page remains meaningful when the reader layout changes.
+List<String> paginateNovel(String text, {int pageSize = 1800}) {
+  if (pageSize < 2) throw ArgumentError.value(pageSize, 'pageSize');
+  if (text.isEmpty) return const [];
+  final pages = <String>[];
+  var start = 0;
+  while (start < text.length) {
+    var end = start + pageSize;
+    if (end >= text.length) {
+      pages.add(text.substring(start));
+      break;
+    }
+    final newline = text.lastIndexOf('\n', end - 1);
+    if (newline >= start + pageSize ~/ 2) {
+      end = newline + 1;
+    } else {
+      // Do not split a UTF-16 surrogate pair.
+      final unit = text.codeUnitAt(end);
+      if (unit >= 0xdc00 && unit <= 0xdfff) end--;
+    }
+    pages.add(text.substring(start, end));
+    start = end;
+  }
+  return pages;
+}
+
+String decodeNovel(List<int> bytes) {
+  if (bytes.length > NovelStore.maxBytes) {
+    throw const FormatException('TXT exceeds the 5 MiB import limit');
+  }
+  var text = utf8.decode(bytes);
+  if (text.startsWith('\uFEFF')) text = text.substring(1);
+  text = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  if (text.trim().isEmpty || text.contains('\u0000')) {
+    throw const FormatException('TXT is empty or contains binary data');
+  }
+  return text;
+}
+
+class NovelBook {
+  const NovelBook({
+    required this.id,
+    required this.title,
+    required this.page,
+    required this.favorite,
+  });
+  final String id;
+  final String title;
+  final int page;
+  final bool favorite;
+
+  NovelBook copyWith({int? page, bool? favorite}) => NovelBook(
+        id: id,
+        title: title,
+        page: page ?? this.page,
+        favorite: favorite ?? this.favorite,
+      );
+
+  Map<String, Object> toJson() => {
+        'id': id,
+        'title': title,
+        'page': page,
+        'favorite': favorite,
+      };
+
+  factory NovelBook.fromJson(Map<String, dynamic> json) => NovelBook(
+        id: json['id'] as String,
+        title: json['title'] as String,
+        page: json['page'] as int,
+        favorite: json['favorite'] as bool,
+      );
+}
+
+/// Local-only storage, isolated from comic history, plugin scripts and sync.
+/// Updating progress rewrites only metadata, not the entire novel text.
+class NovelStore {
+  NovelStore(this.directory);
+  final Directory directory;
+  static const maxBytes = 5 * 1024 * 1024;
+  static final _validId = RegExp(r'^[0-9a-f]{64}$');
+
+  File _file(String id, String extension) {
+    if (!_validId.hasMatch(id)) throw const FormatException('Invalid book ID');
+    return File(FilePath.join(directory.path, '$id.$extension'));
+  }
+
+  Future<List<NovelBook>> listBooks() async {
+    await directory.create(recursive: true);
+    final books = <NovelBook>[];
+    await for (final entity in directory.list(followLinks: false)) {
+      if (entity is! File || !entity.path.endsWith('.json')) continue;
+      final book = NovelBook.fromJson(
+        jsonDecode(await entity.readAsString()) as Map<String, dynamic>,
+      );
+      if (entity.path != _file(book.id, 'json').path) {
+        throw const FormatException('Book ID does not match metadata file');
+      }
+      books.add(book);
+    }
+    books.sort((a, b) {
+      if (a.favorite != b.favorite) return a.favorite ? -1 : 1;
+      return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+    });
+    return books;
+  }
+
+  Future<NovelBook> importBook(String title, List<int> bytes) async {
+    final text = decodeNovel(bytes);
+    final id = sha256.convert(utf8.encode(text)).toString();
+    await directory.create(recursive: true);
+    final metadata = _file(id, 'json');
+    if (await metadata.exists()) {
+      return NovelBook.fromJson(
+        jsonDecode(await metadata.readAsString()) as Map<String, dynamic>,
+      );
+    }
+    final book = NovelBook(
+      id: id,
+      title: title.trim().isEmpty ? 'Untitled' : title.trim(),
+      page: 0,
+      favorite: false,
+    );
+    await writeStringAtomic(_file(id, 'txt').path, text);
+    await save(book);
+    return book;
+  }
+
+  Future<List<String>> readPages(NovelBook book) async =>
+      paginateNovel(await _file(book.id, 'txt').readAsString());
+
+  Future<void> save(NovelBook book) async {
+    await directory.create(recursive: true);
+    await writeStringAtomic(_file(book.id, 'json').path, jsonEncode(book.toJson()));
+  }
+}

@@ -1,0 +1,250 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:venera/foundation/novel/catalog.dart';
+import 'package:venera/foundation/novel/store.dart';
+
+const maxOpdsBytes = 2 * 1024 * 1024;
+const _maxPublications = 200;
+const _timeout = Duration(seconds: 15);
+
+class OpdsPublication {
+  const OpdsPublication(this.title, this.authors, {this.openTextUrl});
+  final String title;
+  final List<String> authors;
+  final Uri? openTextUrl;
+}
+
+class OpdsPreview {
+  const OpdsPreview(this.publications, this.truncated);
+  final List<OpdsPublication> publications;
+  final bool truncated;
+}
+
+String? _text(dynamic value) {
+  if (value is String) {
+    final trimmed = value.trim();
+    if (trimmed.isNotEmpty && trimmed.length <= 500 &&
+        !trimmed.contains(RegExp(r'[\x00-\x1f\x7f]'))) return trimmed;
+  } else if (value is Map<String, dynamic>) {
+    // Multilingual strings are permitted by the Readium metadata model.
+    for (final item in value.values) {
+      if (item is String) {
+        final text = _text(item);
+        if (text != null) return text;
+      }
+    }
+  }
+  return null;
+}
+
+List<String> _authors(dynamic value) {
+  final list = value is List ? value : [value];
+  final authors = <String>[];
+  for (final item in list.take(20)) {
+    final name = _text(item is Map<String, dynamic> ? item['name'] : item);
+    if (name != null) authors.add(name);
+  }
+  return List.unmodifiable(authors);
+}
+
+/// Only same-origin, credential-free HTTPS text acquisition URLs are eligible.
+Uri? sameOriginTextUrl(Uri base, String href) {
+  if (href.isEmpty || href.length > 2048 || href.contains(RegExp(r'[\s\\\x00-\x1f\x7f]'))) {
+    return null;
+  }
+  try {
+    final url = base.resolve(href);
+    if (url.scheme != 'https' || !url.hasAuthority || url.host.isEmpty ||
+        url.origin != base.origin ||
+        url.port != 443 || url.authority.contains('@') || url.userInfo.isNotEmpty ||
+        url.hasQuery || url.hasFragment) return null;
+    return url;
+  } on FormatException {
+    return null;
+  }
+}
+
+Uri? _openTextLink(dynamic links, Uri? origin) {
+  if (links is! List || origin == null) return null;
+  const open = {'download', 'http://opds-spec.org/acquisition/open-access'};
+  const blocked = {'borrow', 'buy', 'subscribe', 'sample',
+    'http://opds-spec.org/acquisition/borrow', 'http://opds-spec.org/acquisition/buy',
+    'http://opds-spec.org/acquisition/subscribe', 'http://opds-spec.org/acquisition/sample'};
+  for (final link in links.take(50)) {
+    if (link is! Map<String, dynamic> || link['type'] != 'text/plain' ||
+        link['href'] is! String || link['templated'] == true ||
+        link.containsKey('properties')) continue;
+    final rel = link['rel'];
+    final relations = rel is List ? rel : [rel];
+    if (!relations.any(open.contains) || relations.any(blocked.contains)) continue;
+    final url = sameOriginTextUrl(origin, link['href'] as String);
+    if (url != null) return url;
+  }
+  return null;
+}
+
+/// Metadata preview; no links are followed automatically. Only an explicitly
+/// open-access, same-origin TXT acquisition is retained as a user action.
+OpdsPreview decodeOpdsPreview(List<int> bytes, {Uri? origin}) {
+  if (bytes.length > maxOpdsBytes) {
+    throw const FormatException('OPDS preview exceeds 2 MiB');
+  }
+  final json = jsonDecode(utf8.decode(bytes));
+  if (json is! Map<String, dynamic> || json['metadata'] is! Map) {
+    throw const FormatException('Expected an OPDS 2 catalog');
+  }
+  final books = <OpdsPublication>[];
+  var truncated = false;
+  var examined = 0;
+  void readPublications(dynamic entries) {
+    if (entries == null) return;
+    if (entries is! List) {
+      throw const FormatException('Invalid OPDS publications collection');
+    }
+    for (final publication in entries) {
+      if (++examined > _maxPublications) {
+        truncated = true;
+        break;
+      }
+      if (publication is! Map<String, dynamic> ||
+          publication['metadata'] is! Map<String, dynamic>) {
+        throw const FormatException('Invalid publication metadata');
+      }
+      final metadata = publication['metadata'] as Map<String, dynamic>;
+      final title = _text(metadata['title']);
+      if (title == null) throw const FormatException('Invalid publication title');
+      books.add(OpdsPublication(title, _authors(metadata['author']),
+        openTextUrl: _openTextLink(publication['links'], origin)));
+    }
+  }
+
+  readPublications(json['publications']);
+  final groups = json['groups'];
+  if (groups != null) {
+    if (groups is! List) throw const FormatException('Invalid OPDS groups');
+    for (final group in groups.take(50)) {
+      if (examined > _maxPublications) break;
+      if (group is! Map<String, dynamic>) {
+        throw const FormatException('Invalid OPDS group');
+      }
+      readPublications(group['publications']);
+    }
+    if (groups.length > 50) truncated = true;
+  }
+  return OpdsPreview(List.unmodifiable(books), truncated);
+}
+
+/// Restrict the preview to public IPv4 unicast addresses. No IPv6, multicast,
+/// loopback, private, shared, link-local, documentation, benchmarking or
+/// reserved blocks. DNS aliases resolving to prohibited addresses fail closed.
+bool isPublicPreviewAddress(InternetAddress address) {
+  if (address.type != InternetAddressType.IPv4) return false;
+  final b = address.rawAddress;
+  final a = b[0], c = b[1], d = b[2];
+  if (a == 0 || a == 10 || a == 127 || a >= 224 ||
+      (a == 100 && c >= 64 && c <= 127) ||
+      (a == 169 && c == 254) ||
+      (a == 172 && c >= 16 && c <= 31) ||
+      (a == 192 && (c == 168 || (c == 0 && (d == 0 || d == 2)) ||
+        (c == 88 && d == 99))) ||
+      (a == 198 && (c == 18 || c == 19 || (c == 51 && d == 100))) ||
+      (a == 203 && c == 0 && d == 113)) return false;
+  return true;
+}
+
+typedef OpdsFetch = Future<List<int>> Function(Uri url);
+
+/// Fetch exactly one reviewed catalog page after the caller obtains explicit
+/// user consent. Never called from catalog import/load, app startup or CI.
+Future<OpdsPreview> previewOpds(NovelSourceDescriptor source, {
+  required bool consent,
+  OpdsFetch? fetch,
+  DateTime? today,
+}) async {
+  if (!consent) throw const FormatException('Explicit preview consent required');
+  final checked = _reviewedSource(source, today);
+  final loader = fetch ?? ((Uri url) => _fetchOne(url, 'application/opds+json', maxOpdsBytes));
+  final bytes = await loader(checked.catalogUrl);
+  return decodeOpdsPreview(bytes, origin: checked.catalogUrl);
+}
+
+NovelSourceDescriptor _reviewedSource(NovelSourceDescriptor source, DateTime? today) {
+  final checked = decodeNovelCatalog(
+    utf8.encode(jsonEncode({'schemaVersion': 1, 'sources': [source.toJson()]})),
+    today: today,
+  ).single;
+  if (checked.status != 'active' || checked.format != 'opds2') {
+    throw const FormatException('Only reviewed active OPDS 2 sources can be accessed');
+  }
+  return checked;
+}
+
+/// Import is a separate explicit action. The source must still be freshly
+/// reviewed, and the selected publication must advertise an eligible TXT link.
+Future<NovelBook> importOpdsText(NovelSourceDescriptor source, OpdsPublication publication,
+    NovelStore store, {required bool consent, OpdsFetch? fetch, DateTime? today}) async {
+  if (!consent) throw const FormatException('Explicit book import consent required');
+  final checked = _reviewedSource(source, today);
+  final link = publication.openTextUrl;
+  if (link == null || sameOriginTextUrl(checked.catalogUrl, link.toString()) != link) {
+    throw const FormatException('No eligible open-access TXT link');
+  }
+  final loader = fetch ?? ((Uri url) => _fetchOne(url, 'text/plain', NovelStore.maxBytes));
+  final bytes = await loader(link);
+  return store.importBook(publication.title, bytes);
+}
+
+Future<List<int>> _fetchOne(Uri url, String mimeType, int maxBytes) async {
+  final client = HttpClient()
+    ..connectionTimeout = _timeout
+    ..idleTimeout = _timeout
+    ..autoUncompress = false
+    ..findProxy = (_) => 'DIRECT';
+  client.connectionFactory = (uri, proxyHost, proxyPort) async {
+    if (proxyHost != null || proxyPort != null || uri.origin != url.origin) {
+      throw const SocketException('Unexpected catalog connection target');
+    }
+    final addresses = await InternetAddress.lookup(
+      url.host, type: InternetAddressType.IPv4,
+    ).timeout(_timeout);
+    if (addresses.isEmpty || addresses.any((a) => !isPublicPreviewAddress(a))) {
+      throw const SocketException('Catalog must resolve to public IPv4 addresses');
+    }
+    // Connect the checked address, not the hostname a second time. HttpClient
+    // still validates TLS against the original HTTPS URI; never override it.
+    return Socket.startConnect(addresses.first, 443);
+  };
+
+  Future<List<int>> read() async {
+    final request = await client.getUrl(url);
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.acceptHeader, mimeType);
+    request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+    request.headers.set(HttpHeaders.userAgentHeader, 'Venera OPDS reader');
+    final response = await request.close();
+    if (response.statusCode != HttpStatus.ok ||
+        response.headers.contentType?.mimeType != mimeType ||
+        (response.headers.value(HttpHeaders.contentEncodingHeader) ?? 'identity') != 'identity') {
+      throw const FormatException('Expected an uncompressed response of the requested type (no redirects)');
+    }
+    if (response.contentLength > maxBytes) {
+      throw const FormatException('Response exceeds size limit');
+    }
+    final bytes = <int>[];
+    await for (final chunk in response) {
+      if (bytes.length + chunk.length > maxBytes) {
+        throw const FormatException('Response exceeds size limit');
+      }
+      bytes.addAll(chunk);
+    }
+    return bytes;
+  }
+
+  try {
+    return await read().timeout(_timeout);
+  } finally {
+    client.close(force: true);
+  }
+}

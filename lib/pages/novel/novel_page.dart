@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:venera/pages/novel/novel_widgets.dart';
 import 'package:venera/foundation/novel/store.dart';
 import 'package:venera/foundation/novel/catalog.dart';
 import 'package:venera/pages/novel/catalog_page.dart';
@@ -99,8 +100,7 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
   Widget build(BuildContext context) {
     final books = _books.where((b) => b.title.toLowerCase().contains(_query.toLowerCase()));
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_label(context, 'Novel library', '小说书架')),
+      appBar: novelAppbar(context, Text(_label(context, 'Novel library', '小说书架')),
         actions: [
           IconButton(
             tooltip: _label(context, 'Novel sources', '小说来源'),
@@ -127,10 +127,7 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
           Padding(
             padding: const EdgeInsets.all(12),
             child: TextField(
-              decoration: InputDecoration(
-                labelText: _label(context, 'Search titles', '搜索书名'),
-                prefixIcon: const Icon(Icons.search),
-              ),
+              decoration: novelSearchDecoration(context, _label(context, 'Search titles', '搜索书名')),
               onChanged: (value) => setState(() => _query = value),
             ),
           ),
@@ -143,13 +140,14 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
           if (!_busy && _error == null && books.isEmpty)
             Padding(
               padding: const EdgeInsets.all(16),
-              child: Text(_label(context, 'Import a local UTF-8 TXT novel to begin.', '导入本地 UTF-8 TXT 小说开始阅读。')),
+              child: Text(_label(context, 'Import a local TXT or browse Novel sources to read online.', '导入本地 TXT 或打开小说来源在线阅读。')),
             ),
           Expanded(
             child: ListView(
               children: [
                 for (final book in books)
                   ListTile(
+                    leading: const NovelCover(),
                     title: Text(book.title),
                     subtitle: Text('${_label(context, "Page", "页")} ${book.page + 1}'),
                     onTap: _busy ? null : () => _open(book),
@@ -251,13 +249,12 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   @override
   Widget build(BuildContext context) {
     if (widget.pages.isEmpty) {
-      return Scaffold(appBar: AppBar(title: Text(widget.title)));
+      return Scaffold(appBar: novelAppbar(context, Text(widget.title)));
     }
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        appBar: AppBar(
-          title: Text(widget.title),
+        appBar: novelAppbar(context, Text(widget.title),
           actions: [
             IconButton(
               tooltip: _label(context, 'Find text', '查找文字'),
@@ -283,7 +280,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                 key: ValueKey(_page),
                 padding: const EdgeInsets.all(24),
                 child: SelectableText(widget.pages[_page],
-                  style: TextStyle(fontSize: _fontSize, height: 1.65)),
+                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(fontSize: _fontSize, height: 1.65)),
               ),
             ),
             SafeArea(

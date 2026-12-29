@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "sources": [
+    {
+      "key": "venera_sample",
+      "name": "Venera 原创在线阅读示例",
+      "version": "1.0.0",
+      "catalogUrl": "https://raw.githubusercontent.com/Road-White/venera/refs/heads/master/examples/novel-source/books.json",
+      "format": "chapter-json",
+      "rightsUrl": "https://github.com/Road-White/venera/blob/master/examples/novel-source/README.md",
+      "status": "active",
+      "checkMode": "manual",
+      "lastReviewed": "2026-12-30"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "chapters": [
+    {
+      "id": "c1",
+      "title": "第一章：微光",
+      "textUrl": "c1.txt"
+    },
+    {
+      "id": "c2",
+      "title": "第二章：归途",
+      "textUrl": "c2.txt"
+    }
+  ]
+}

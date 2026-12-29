@@ -165,7 +165,7 @@ Future<OpdsPreview> previewOpds(NovelSourceDescriptor source, {
 }) async {
   if (!consent) throw const FormatException('Explicit preview consent required');
   final checked = _reviewedSource(source, today);
-  final loader = fetch ?? ((Uri url) => _fetchOne(url, 'application/opds+json', maxOpdsBytes));
+  final loader = fetch ?? ((Uri url) => fetchNovelResource(url, 'application/opds+json', maxOpdsBytes));
   final bytes = await loader(checked.catalogUrl);
   return decodeOpdsPreview(bytes, origin: checked.catalogUrl);
 }
@@ -191,12 +191,16 @@ Future<NovelBook> importOpdsText(NovelSourceDescriptor source, OpdsPublication p
   if (link == null || sameOriginTextUrl(checked.catalogUrl, link.toString()) != link) {
     throw const FormatException('No eligible open-access TXT link');
   }
-  final loader = fetch ?? ((Uri url) => _fetchOne(url, 'text/plain', NovelStore.maxBytes));
+  final loader = fetch ?? ((Uri url) => fetchNovelResource(url, 'text/plain', NovelStore.maxBytes));
   final bytes = await loader(link);
   return store.importBook(publication.title, bytes);
 }
 
-Future<List<int>> _fetchOne(Uri url, String mimeType, int maxBytes) async {
+// Shared bounded transport; callers must acquire consent and validate source/links.
+Future<List<int>> fetchNovelResource(Uri url, String mimeType, int maxBytes,
+    {bool allowPlainJson = false}) async {
+  validateNovelUrl(url.toString());
+  final types = {mimeType, if (allowPlainJson && mimeType == 'application/json') 'text/plain'};
   final client = HttpClient()
     ..connectionTimeout = _timeout
     ..idleTimeout = _timeout
@@ -220,12 +224,12 @@ Future<List<int>> _fetchOne(Uri url, String mimeType, int maxBytes) async {
   Future<List<int>> read() async {
     final request = await client.getUrl(url);
     request.followRedirects = false;
-    request.headers.set(HttpHeaders.acceptHeader, mimeType);
+    request.headers.set(HttpHeaders.acceptHeader, types.join(', '));
     request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     request.headers.set(HttpHeaders.userAgentHeader, 'Venera OPDS reader');
     final response = await request.close();
     if (response.statusCode != HttpStatus.ok ||
-        response.headers.contentType?.mimeType != mimeType ||
+        !types.contains(response.headers.contentType?.mimeType) ||
         (response.headers.value(HttpHeaders.contentEncodingHeader) ?? 'identity') != 'identity') {
       throw const FormatException('Expected an uncompressed response of the requested type (no redirects)');
     }

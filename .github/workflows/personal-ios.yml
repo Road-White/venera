@@ -6,10 +6,12 @@ on:
       runner:
         description: GitHub-hosted macOS runner
         type: choice
-        default: macos-15-intel
+        default: macos-26-intel
         options:
+          - macos-26-intel
           - macos-15-intel
           - macos-15
+          - macos-26
 
 permissions:
   contents: read
@@ -17,7 +19,7 @@ permissions:
 jobs:
   build:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 65
     outputs:
       tag: ${{ steps.package.outputs.tag }}
     steps:
@@ -30,14 +32,19 @@ jobs:
           flutter-version-file: pubspec.yaml
           architecture: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
       - name: Select Xcode and build for iPhone
+        shell: bash
         env:
-          DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+          SELECTED_RUNNER: ${{ inputs.runner }}
         run: |
+          if [[ "$SELECTED_RUNNER" == macos-15* && -d /Applications/Xcode_16.4.app/Contents/Developer ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
+          fi
           xcodebuild -version
           flutter pub get
           flutter build ios --release --no-codesign --no-pub
       - name: Package and verify IPA
         id: package
+        shell: bash
         run: |
           app=build/ios/iphoneos/Runner.app
           plist="$app/Info.plist"
@@ -45,16 +52,31 @@ jobs:
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
           platform=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms:0' "$plist")
           test "$platform" = iPhoneOS
-          lipo -verify_arch arm64 "$app/$executable"
+          mkdir -p dist
+          source scripts/verify_apple_binary.sh
+          verify_apple_arch "$app/$executable" arm64 | tee dist/architecture.txt
+          verify_unsigned_candidate "$app" dist/signing.txt
           tag="v${version}-personal.${GITHUB_RUN_NUMBER}"
           stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
           mkdir -p "$stage/Payload" "$PWD/dist"
           ditto "$app" "$stage/Payload/Runner.app"
           ipa="Venera-${tag#v}-iOS.ipa"
           output="$PWD/dist/$ipa"
           (cd "$stage" && /usr/bin/zip -qry "$output" Payload)
           unzip -tq "$output"
-          (cd dist && shasum -a 256 "$ipa" > "$ipa.sha256")
+          (cd dist && shasum -a 256 "$ipa" > "$ipa.sha256" && shasum -a 256 -c "$ipa.sha256")
+          git rev-parse HEAD > dist/source-commit.txt
+          source_args=()
+          if grep -Fxq 'Signature=adhoc' dist/signing.txt; then
+            # Extract actual entitlements, not an assumed empty declaration.
+            codesign -d --entitlements :- "$app" > dist/entitlements.plist
+            source_args+=(--entitlements dist/entitlements.plist)
+          fi
+          python3 scripts/generate_altstore_source.py --ipa "$output" \
+            --repository "$GITHUB_REPOSITORY" --tag "$tag" \
+            --commit "$(cat dist/source-commit.txt)" --signing-report dist/signing.txt \
+            --output dist/altstore-source.json "${source_args[@]}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
@@ -80,7 +102,7 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
         run: |
           (cd dist && sha256sum --check ./*.sha256)
-          gh release create "$TAG" dist/*.ipa dist/*.sha256 \
+          gh release create "$TAG" dist/*.ipa dist/*.sha256 dist/altstore-source.json \
             --target "$GITHUB_SHA" \
             --title "Venera 自用版 $TAG (iOS)" \
-            --notes '下载 Assets 中的 IPA，在 AltStore Classic 的 My Apps 页面点击 + 导入，由 AltStore 使用你的 Apple 账户签名。'
+            --notes '下载 Assets 中的 IPA，在 AltStore Classic 的 My Apps 页面点击 + 导入，由 AltStore 使用你的 Apple 账户签名。AltStore Classic Sources 可添加本 Release 的 altstore-source.json 链接。'

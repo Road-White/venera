@@ -28,6 +28,8 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
   var _sources = <NovelSourceDescriptor>[];
   bool _busy = true;
   String? _error;
+  String? _actionError;
+  String _urlDraft = '';
 
   @override
   void initState() {
@@ -76,7 +78,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
   }
 
   Future<void> _import() async {
-    setState(() => _busy = true);
+    setState(() { _busy = true; _actionError = null; });
     try {
       final selected = await selectFile(ext: ['json', 'JSON']);
       if (selected == null) return;
@@ -85,16 +87,14 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
       }
       await _confirmReplace(await selected.readAsBytes());
     } catch (error) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$error')),
-      );
+      if (mounted) setState(() => _actionError = '$error');
     } finally {
       await _load();
     }
   }
 
   Future<void> _importUrl() async {
-    var address = '';
+    var address = _urlDraft;
     final value = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -103,7 +103,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
           Text(_label(context,
             'Enter an authorized HTTPS source JSON address. Fetching retrieves only the configuration; the source catalog is not contacted.',
             '输入有权访问的 HTTPS 书源 JSON 地址。仅获取配置，不访问小说目录。')),
-          TextField(autofocus: true, keyboardType: TextInputType.url,
+          TextFormField(initialValue: address, autofocus: true, keyboardType: TextInputType.url,
             decoration: const InputDecoration(hintText: 'https://'),
             onChanged: (s) => address = s),
         ]),
@@ -116,7 +116,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
       ),
     );
     if (!mounted || value == null || value.isEmpty) return;
-    setState(() => _busy = true);
+    setState(() { _busy = true; _actionError = null; _urlDraft = value; });
     try {
       final bytes = await fetchNovelCatalog(value, consent: true,
         fetch: widget.urlLoader);
@@ -204,6 +204,19 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
           '导入配置不会连接任何来源。已复核的来源可以在确认后在线浏览。')),
         if (_busy) const LinearProgressIndicator(),
         if (_error != null) Text(_error!),
+        if (_actionError != null) Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Card(color: Theme.of(context).colorScheme.errorContainer,
+            child: ListTile(
+              leading: const Icon(Icons.error_outline),
+              title: Text(_label(context, 'Source import failed', '书源导入失败')),
+              subtitle: Text(_actionError!),
+              trailing: IconButton(tooltip: _label(context, 'Dismiss error', '关闭错误'),
+                onPressed: () => setState(() => _actionError = null),
+                icon: const Icon(Icons.close)),
+            ),
+          ),
+        ),
         if (!_busy && _error == null && _sources.isEmpty)
           Text(_label(context, 'Import a version 1 catalog JSON to begin.', '导入 v1 目录 JSON 开始配置。')),
         for (final source in _sources)

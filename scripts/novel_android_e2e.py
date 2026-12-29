@@ -195,7 +195,12 @@ def run_online_test(out, ref):
     wait_label(out, "44-url-dialog", "Import source URL")
     adb("shell", "input", "text", url)
     tap_label(out, "45-fetch-config", "Fetch configuration")
-    wait_label(out, "46-replace-online", "Replace source catalog?", timeout=45)
+    node = wait_label(out, "46-replace-online", "Replace source catalog?", "Source import failed", timeout=45)
+    if "Source import failed" in (node.get("content-desc", "") + node.get("text", "")):
+        tree = dump(out, "46-online-error")
+        details = [(n.get('text', ''), n.get('content-desc', '')) for n in tree.iter('node')]
+        shot(out, 'online-import-error')
+        raise AssertionError(f'URL import failed with visible diagnostic: {details}')
     tap_label(out, "47-confirm-online", "Import")
     wait_label(out, "48-online-source", "CI online sample")
     tap_label(out, "49-browse-online", "Browse online novels")

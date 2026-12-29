@@ -135,6 +135,25 @@ void main() {
     expect((await store.load(today: date)).single.key, 'fixture');
   });
 
+  testWidgets('URL failure remains visible and existing config survives', (tester) async {
+    final store = MemoryCatalog()..entries = [source()];
+    await tester.pumpWidget(MaterialApp(home: NovelCatalogPage(store: store,
+      urlLoader: (_) async => throw const FormatException('Synthetic fetch failure'))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Import source URL'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'https://example.org/index.json');
+    await tester.tap(find.text('Fetch configuration'));
+    await tester.pumpAndSettle();
+    expect(find.text('Source import failed'), findsOneWidget);
+    expect(find.textContaining('Synthetic fetch failure'), findsOneWidget);
+    expect(store.entries.single.key, 'fixture');
+    await tester.tap(find.byTooltip('Import source URL'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller?.text,
+      'https://example.org/index.json');
+  });
+
   test('online shelf stores metadata and page, validates changed source', () async {
     final dir = await Directory.systemTemp.createTemp('online-shelf-test');
     addTearDown(() => dir.delete(recursive: true));

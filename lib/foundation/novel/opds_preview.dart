@@ -228,10 +228,14 @@ Future<List<int>> fetchNovelResource(Uri url, String mimeType, int maxBytes,
     request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
     request.headers.set(HttpHeaders.userAgentHeader, 'Venera OPDS reader');
     final response = await request.close();
-    if (response.statusCode != HttpStatus.ok ||
-        !types.contains(response.headers.contentType?.mimeType) ||
-        (response.headers.value(HttpHeaders.contentEncodingHeader) ?? 'identity') != 'identity') {
-      throw const FormatException('Expected an uncompressed response of the requested type (no redirects)');
+    if (response.statusCode != HttpStatus.ok) {
+      throw FormatException('HTTP ${response.statusCode}: expected 200 (no redirects)');
+    }
+    if (!types.contains(response.headers.contentType?.mimeType)) {
+      throw FormatException('Unexpected content type: ${response.headers.contentType?.mimeType ?? "missing"}');
+    }
+    if ((response.headers.value(HttpHeaders.contentEncodingHeader) ?? 'identity') != 'identity') {
+      throw const FormatException('Expected uncompressed source content');
     }
     if (response.contentLength > maxBytes) {
       throw const FormatException('Response exceeds size limit');

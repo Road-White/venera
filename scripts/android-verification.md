@@ -21,3 +21,25 @@ CI uses a separate Ubuntu 22.04 emulator runner. If access to /dev/kvm is not
 available, the action attempts software emulation with a longer boot timeout.
 The run records the acceleration mode. It must still pass the exact same
 install, foreground process and screenshot checks; a failed boot is a failure.
+
+## Local library deletion
+
+After the existing smoke check, the same release APK runs a local library
+probe on the disposable hosted API 35 x86_64 AVD only. Do not run it on a
+personal emulator or device. It requires a fresh library with only the
+app-created .nomedia marker. It creates three random fixture folders with
+generated PNGs and uses Import → Restore local downloads. The UI selects a
+single named fixture, explicitly opts out of favorites/history cleanup, and
+checks disk removal both off and on. A rename of the third fixture simulates
+a missing directory. A failed deletion must report the title and keep its
+record. Every case checks the library after a process restart, plus on-disk
+names or original image bytes. No adb deletion or storage permission changes
+are needed for these checks.
+
+The separate SAF check requests access only to a generated child of Downloads
+via DocumentsUI and imports it without copying. It checks refusal to delete
+the external folder. If the picker or its exact grant target cannot be
+verified, the evidence says NOT RUN. Changing the managed library root would
+migrate and clean the previous library, so managed SAF deletion is not tested.
+See android-emulator-evidence/local-delete for the XML, screenshots, logcat,
+disk manifest, ordinary.txt and saf.txt. A missing pass record is not a pass.

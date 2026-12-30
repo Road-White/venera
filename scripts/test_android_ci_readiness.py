@@ -12,6 +12,7 @@ HOME = (f'<hierarchy><node package="{boot.LAUNCHER}" clickable="true" '
 FOCUS = f"  mCurrentFocus=Window{{a12 u0 {boot.LAUNCHER}/.NexusLauncherActivity}}".encode()
 
 
+@patch.dict("os.environ", ANDROID_SERIAL="emulator-5554")
 class BootTests(unittest.TestCase):
     def test_rejects_overlays_and_inert_windows(self):
         self.assertTrue(boot.interactive(HOME))
@@ -55,3 +56,96 @@ class BootTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 boot.wait_ready(None)
         sample.assert_not_called()
+
+DIALOG = b"""<hierarchy>
+<node package="android" resource-id="android:id/alertTitle" text="Pixel Launcher isn't responding"/>
+<node package="android" resource-id="android:id/aerr_close" text="Close app" clickable="true"/>
+<node package="android" resource-id="android:id/aerr_wait" text="Wait" clickable="true"
+      enabled="true" class="android.widget.Button" bounds="[70,1296][1010,1422]"/>
+</hierarchy>"""
+WINDOW = b"Window{1c40dec u0 Application Not Responding: com.google.android.apps.nexuslauncher}"
+ANR = b"mCurrentFocus=" + WINDOW
+LOG = (b" E ActivityManager: ANR in com.google.android.apps.nexuslauncher "
+       b"(com.google.android.apps.nexuslauncher/.NexusLauncherActivity)\n"
+       b" E ActivityManager: Reason: Input dispatching timed out (Application does not have a focused window).\n"
+       b" D CoreBackPreview: " + WINDOW + b": Setting back callback")
+PACKAGES = b"package:android\npackage:com.google.android.apps.nexuslauncher\n"
+
+
+@patch.dict("os.environ", ANDROID_SERIAL="emulator-5554")
+class RecoveryTests(unittest.TestCase):
+    @patch.object(boot, "adb")
+    @patch.object(boot, "require_disposable")
+    def test_all_evidence_required(self, guard, adb):
+        with tempfile.TemporaryDirectory() as tmp:
+            inputs = [b"", DIALOG, ANR, LOG, PACKAGES, ANR]
+            adb.side_effect = inputs
+            self.assertEqual(boot.sample(Path(tmp), 1, True), boot.REBOOT)
+            for i, bad in [(1, DIALOG.replace(b"Pixel Launcher", b"Venera")),
+                           (1, DIALOG.replace(b"android:id/aerr_wait", b"other")),
+                           (1, DIALOG.replace(b'package="android"', b'package="other"')),
+                           (1, DIALOG.replace(b'enabled="true"', b'enabled="false"')),
+                           (2, FOCUS), (2, ANR+b"\n"+FOCUS), (3, b""),
+                           (3, LOG.replace(b"1c40dec", b"abc")),
+                           (3, LOG+b"\nANR in "+boot.PACKAGE.encode()),
+                           (3, LOG.replace(b"ActivityManager", b"other")),
+                           (3, LOG.replace(b"focused window", b"other")),
+                           (5, FOCUS)]:
+                adb.side_effect = inputs[:i] + [bad] + inputs[i+1:]
+                self.assertFalse(boot.sample(Path(tmp), 2, True))
+            adb.side_effect = inputs
+            self.assertFalse(boot.sample(Path(tmp), 3, False))
+
+    @patch.object(boot, "require_disposable")
+    @patch.object(boot.time, "sleep")
+    @patch.object(boot, "adb")
+    def test_once_then_three_fresh_samples(self, adb, sleep, guard):
+        home = [b"", HOME, FOCUS]
+        blocked = [b"", DIALOG, ANR]
+        cycle = [b"", b"", b"", b"0", b"1", PACKAGES, b"log"]
+        adb.side_effect = home*2 + blocked + [LOG, PACKAGES, ANR] + cycle + blocked + home*3
+        with tempfile.TemporaryDirectory() as tmp:
+            boot.wait_ready(Path(tmp))
+            self.assertTrue((Path(tmp)/"after-reboot.log").exists())
+            self.assertTrue((Path(tmp)/"boot-7.xml").exists())
+        self.assertEqual(guard.call_count, 4)
+        calls = [c.args for c in adb.call_args_list]
+        self.assertEqual(calls.count(("reboot",)), 1)
+        self.assertFalse(any("input" in args for args in calls))
+
+    @patch.object(boot, "adb")
+    def test_invalid_serial_and_package_state(self, adb):
+        with patch.dict("os.environ", ANDROID_SERIAL="phone"):
+            with self.assertRaisesRegex(AssertionError, "serial"):
+                boot.wait_ready(None)
+        adb.assert_not_called()
+        for data in [b"", PACKAGES+b"package:"+boot.PACKAGE.encode()]:
+            adb.return_value = data
+            with self.assertRaises(AssertionError):
+                boot.require_uninstalled()
+
+    @patch.object(boot, "require_disposable")
+    @patch.object(boot, "sample", return_value=boot.REBOOT)
+    @patch.object(boot, "adb", side_effect=subprocess.TimeoutExpired("reboot", 10))
+    def test_uncertain_reboot_aborts(self, adb, sample, guard):
+        with self.assertRaises(subprocess.TimeoutExpired):
+            boot.wait_ready(None)
+        adb.assert_called_once_with("reboot", timeout=10)
+
+    @patch.object(boot, "require_disposable")
+    @patch.object(boot, "sample", return_value=boot.REBOOT)
+    @patch.object(boot, "reboot_once")
+    def test_second_recovery_forbidden(self, reboot, sample, guard):
+        with self.assertRaisesRegex(AssertionError, "further"):
+            boot.wait_ready(None)
+        reboot.assert_called_once()
+
+    @patch.object(boot.time, "sleep")
+    @patch.object(boot, "require_disposable")
+    @patch.object(boot, "adb", return_value=b"0")
+    def test_incomplete_boot_or_changed_avd_aborts(self, adb, guard, sleep):
+        with self.assertRaisesRegex(AssertionError, "did not complete"):
+            boot.reboot_once(None)
+        guard.side_effect = AssertionError("Wrong AVD")
+        with self.assertRaisesRegex(AssertionError, "Wrong AVD"):
+            boot.reboot_once(None)

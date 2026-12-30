@@ -27,9 +27,10 @@ trap cleanup EXIT
 adb shell getprop ro.build.version.sdk | tee "$out/api-level.txt"
 adb shell getprop ro.product.cpu.abi | tee "$out/abi.txt"
 grep -q x86_64 "$out/abi.txt"
-adb logcat -c
 adb shell input keyevent 82
 timeout 150s python3 scripts/android_ci_readiness.py "$out"
+adb logcat -d -v threadtime > "$out/preinstall-logcat.txt"
+adb logcat -c
 adb install "$apk" | tee "$out/install.txt"
 grep -q '^Success' "$out/install.txt"
 adb shell dumpsys package "$package" > "$out/installed-package.txt"

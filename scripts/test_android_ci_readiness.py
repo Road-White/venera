@@ -55,3 +55,58 @@ class BootTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 boot.wait_ready(None)
         sample.assert_not_called()
+
+DIALOG = b"""<hierarchy>
+<node package="android" resource-id="android:id/alertTitle" text="Pixel Launcher isn't responding"/>
+<node package="android" resource-id="android:id/aerr_close" text="Close app" clickable="true"/>
+<node package="android" resource-id="android:id/aerr_wait" text="Wait" clickable="true"
+      enabled="true" class="android.widget.Button" bounds="[70,1296][1010,1422]"/>
+</hierarchy>"""
+WINDOW = b"Window{1c40dec u0 Application Not Responding: com.google.android.apps.nexuslauncher}"
+ANR = b"mCurrentFocus=" + WINDOW
+LOG = b"D CoreBackPreview: " + WINDOW + b": Setting back callback"
+PACKAGES = b"package:android\npackage:com.google.android.apps.nexuslauncher\n"
+
+
+class WaitTests(unittest.TestCase):
+    @patch.object(boot, "adb")
+    def test_all_evidence_required(self, adb):
+        with tempfile.TemporaryDirectory() as tmp:
+            inputs = [b"", DIALOG, ANR, LOG, PACKAGES, ANR]
+            adb.side_effect = inputs
+            self.assertEqual(boot.sample(Path(tmp), 1, True), ("540", "1359"))
+            for i, bad in [(1, DIALOG.replace(b"Pixel Launcher", b"Venera")),
+                           (1, DIALOG.replace(b"android:id/aerr_wait", b"other")),
+                           (1, DIALOG.replace(b'package="android"', b'package="other"')),
+                           (1, DIALOG.replace(b'enabled="true"', b'enabled="false"')),
+                           (2, FOCUS), (2, ANR+b"\n"+FOCUS), (3, b""),
+                           (3, LOG.replace(b"1c40dec", b"abc")),
+                           (3, LOG+b"\nANR in "+boot.PACKAGE.encode()),
+                           (4, b""), (4, PACKAGES+b"package:"+boot.PACKAGE.encode()),
+                           (5, FOCUS)]:
+                adb.side_effect = inputs[:i] + [bad] + inputs[i+1:]
+                self.assertFalse(boot.sample(Path(tmp), 2, True))
+            adb.side_effect = inputs
+            self.assertFalse(boot.sample(Path(tmp), 3, False))
+
+    @patch.object(boot, "require_disposable")
+    @patch.object(boot.time, "sleep")
+    @patch.object(boot, "adb")
+    def test_once_then_three_fresh_samples(self, adb, sleep, guard):
+        home = [b"", HOME, FOCUS]
+        blocked = [b"", DIALOG, ANR]
+        adb.side_effect = home*2 + blocked + [LOG, PACKAGES, ANR, b""] + blocked + home*3
+        with tempfile.TemporaryDirectory() as tmp:
+            boot.wait_ready(Path(tmp))
+        guard.assert_called_once()
+        taps = [c.args for c in adb.call_args_list if "input" in c.args]
+        self.assertEqual(taps, [("shell", "input", "tap", "540", "1359")])
+        self.assertEqual(sleep.call_count, 6)
+
+    @patch.object(boot, "require_disposable")
+    @patch.object(boot, "sample", return_value=("540", "1359"))
+    @patch.object(boot, "adb", side_effect=subprocess.TimeoutExpired("tap", 5))
+    def test_uncertain_tap_aborts(self, adb, sample, guard):
+        with self.assertRaises(subprocess.TimeoutExpired):
+            boot.wait_ready(None)
+        adb.assert_called_once()

@@ -22,7 +22,7 @@ explicit import action for eligible open-access same-origin UTF-8 TXT links.
 No remote plugin execution is introduced.
 
 Limitations: logical pages are bounded text chunks, not typeset pagination or
-chapter detection; no EPUB, external source content, remote catalog search, cloud sync,
+chapter detection; no EPUB, arbitrary web scraping, cloud sync,
 or integrations with the comic history/collection database yet. Current search
 finds text within one logical page and does not cross boundaries. Font size is
 session-local. The novel-specific versioned schema is compatible with the independent
@@ -34,8 +34,7 @@ the config repository. This first slice is local and reversible.
 
 From Novel library, open Novel sources and select an `index.json` from the
 novel configuration project. Schema 1 requires `schemaVersion` and `sources`;
-all entries contain `key`, `name`, `version`, `catalogUrl`, `format` (`opds1` or
-`opds2`), `rightsUrl`, `status`, `checkMode` (`manual`), `lastReviewed`.
+all entries contain `key`, `name`, `version`, `catalogUrl`, `format` (`opds1`, `opds2` or `chapter-json`), `rightsUrl`, `status`, `checkMode` (`manual`), `lastReviewed`.
 The 256 KiB / 200-entry limit, unique keys, strict review date and 90-day active
 review limit reject malformed input. For schema 1, URLs are HTTPS DNS names
 without credentials, query strings, fragments or nonstandard ports. Configs
@@ -54,7 +53,9 @@ original HTTPS origin and normal certificate validation. IPv6-only sources
 are not supported. The transfer has a 15-second limit and a 2 MiB byte cap.
 The parser displays titles and authors from up to 200 publications, including
 groups, following the [OPDS 2 specification](https://specs.opds.io/opds-2.0).
-It ignores navigation, images, HTML and executable data. The preview retains
+It ignores navigation, images, HTML and executable data. It retains a top-level
+same-origin search link only when it is an OPDS 2 JSON link with `rel: search`,
+`templated: true` and exactly the supported RFC 6570 `{?query}` suffix. The preview retains
 only explicitly open-access `download` / `http://opds-spec.org/acquisition/open-access`
 links of MIME `text/plain` with an HTTPS same-origin URL and no credentials,
 query, fragment, templating, purchase/borrow/sample relation or properties.
@@ -63,8 +64,23 @@ separately confirm that the download is lawful under the source's terms.
 One bounded request (same network safeguards, exact `text/plain`, 5 MiB/15 s)
 then imports verified UTF-8 content through the existing atomic/deduplicating
 local book store. No authentication, paywall/DRM handling, scraping, automatic
-requests or remote search are implemented. The supplied Project Gutenberg OPDS 1
+requests are implemented. The supplied Project Gutenberg OPDS 1
 source remains disabled.
+
+### Explicit OPDS 2 remote search
+
+When an eligible search template is advertised, the preview shows a themed
+search field and Search catalog action. The user enters a title or author and
+confirms sending the query to the source host. The app URL-encodes exactly one
+`query` parameter (1–128 characters) and requests one JSON metadata page using
+the same address pinning, TLS, timeout and response limits as the preview.
+No request occurs while typing, on cancel, or when returning to the original
+catalog; failed searches preserve the previous results. A cross-origin,
+credentialed, already-query-bearing, unsupported or ambiguous template is
+not exposed. Configuration, TXT acquisition and chapter links remain
+query-free. The search results are metadata only; downloading a permitted TXT
+still requires a separate confirmation.
+
 Tests use original synthetic data and injected fetchers, including a real local
 book-store import and deduplication; no actual catalog or book server is contacted
 in CI. Live catalog interoperability still requires an authorized active OPDS 2
@@ -105,11 +121,14 @@ online books appear in the same library once read or favorited; only metadata,
 source identity, last chapter ID and logical page persist in a separate atomic
 online shelf. A removed/changed/disabled source cannot be reopened; consent
 is required on every TOC/read request and previous/next chapter navigation.
-Remote search and broader source compatibility are follow-up work.
+Remote search for chapter-json (as distinct from OPDS 2) and broader source
+compatibility are follow-up work.
 Existing local TXT and OPDS flow are retained.
 
 Unit/widget tests use original fixture text with no outside requests. The
-chapter schema works with a legally authorized static HTTPS catalog server;
+Android emulator E2E additionally verified the original first-party public
+HTTPS catalog, chapter selection, next chapter and reading after cold restart.
+The chapter schema works with a legally authorized static HTTPS catalog server;
 use only sources you are permitted to access. It is not a Legado rule importer.
 
 ### Shared visual shell

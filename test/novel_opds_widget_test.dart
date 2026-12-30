@@ -78,6 +78,40 @@ void main() {
     expect(calls, 1);
   });
 
+  testWidgets('OPDS search is explicit, cancel preserves preview, reset is offline', (tester) async {
+    var calls = 0;
+    await tester.pumpWidget(MaterialApp(home: OpdsPreviewPage(
+      source: source('active'),
+      preview: OpdsPreview(const [OpdsPublication('Initial book', [])], false,
+        searchEndpoint: Uri.parse('https://example.org/search')),
+      searchLoader: (terms) async {
+        calls++;
+        expect(terms, 'Chinese & English');
+        return const OpdsPreview([OpdsPublication('Matching book', ['Author'])], false);
+      },
+    )));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Chinese & English');
+    expect(calls, 0);
+    await tester.tap(find.text('Search catalog'));
+    await tester.pumpAndSettle();
+    expect(find.text('Search online catalog?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(calls, 0);
+    expect(find.text('Initial book'), findsOneWidget);
+    await tester.tap(find.text('Search catalog'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Search once'));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(find.text('Matching book'), findsOneWidget);
+    await tester.tap(find.text('Back to catalog'));
+    await tester.pumpAndSettle();
+    expect(find.text('Initial book'), findsOneWidget);
+    expect(calls, 1);
+  });
+
   testWidgets('disabled source offers no preview action', (tester) async {
     await tester.pumpWidget(MaterialApp(home: NovelCatalogPage(
       store: FixtureCatalogStore([source('disabled')]),

@@ -11,6 +11,8 @@ import 'package:venera/utils/io.dart';
 String _label(BuildContext context, String en, String zh) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
+enum _CatalogAction { add, replace }
+
 class NovelCatalogPage extends StatefulWidget {
   const NovelCatalogPage({super.key, required this.store, this.bookStore, this.previewLoader, this.urlLoader, this.onlineClient});
   final NovelCatalogStore store;
@@ -48,10 +50,13 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
     }
   }
 
-  Future<void> _confirmReplace(List<int> bytes) async {
+  Future<void> _confirmImport(List<int> bytes) async {
     final sources = decodeNovelCatalog(bytes);
     if (!mounted) return;
-    final confirmed = await showDialog<bool>(
+    final conflict = novelCatalogConflict(_sources, sources);
+    final keys = _sources.map((source) => source.key).toSet();
+    final count = sources.where((source) => !keys.contains(source.key)).length;
+    final action = await showDialog<_CatalogAction>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(_label(context, 'Replace source catalog?', '替换小说来源目录？')),
@@ -60,21 +65,37 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(_label(context,
-              'Import ${sources.length} source descriptors. This replaces the previous catalog but will not connect to any source or download books.',
-              '导入 ${sources.length} 个来源配置。将替换原目录，不会连接来源或下载书籍。')),
+              'Import replaces all existing sources with these ${sources.length}. No books or catalogs will be fetched.',
+              '“导入”将用这 ${sources.length} 个来源替换整个目录。不会访问书目或下载书籍。')),
+            if (_sources.isNotEmpty)
+              Text(conflict == null
+                  ? _label(context, 'Add new sources keeps existing entries and adds $count.',
+                      '“添加新来源”保留原目录，新增 $count 个来源。')
+                  : _label(context, 'Conflict: $conflict differs. Cannot add this batch.',
+                      '来源 $conflict 的配置不同，无法追加这一批来源。')),
             for (final source in sources.take(10))
               Text('${source.name} · ${source.catalogUrl.host} · ${source.status}'),
           ],
         )),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+          TextButton(onPressed: () => Navigator.pop(dialogContext),
             child: Text(_label(context, 'Cancel', '取消'))),
-          TextButton(onPressed: () => Navigator.pop(dialogContext, true),
+          if (_sources.isNotEmpty)
+            TextButton(
+              onPressed: conflict == null && count > 0
+                  ? () => Navigator.pop(dialogContext, _CatalogAction.add) : null,
+              child: Text(_label(context, 'Add new sources', '添加新来源'))),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, _CatalogAction.replace),
             child: Text(_label(context, 'Import', '导入'))),
         ],
       ),
     );
-    if (confirmed == true && mounted) await widget.store.replace(bytes);
+    if (!mounted || action == null) return;
+    if (action == _CatalogAction.add) {
+      await widget.store.merge(bytes);
+    } else {
+      await widget.store.replace(bytes);
+    }
   }
 
   Future<void> _import() async {
@@ -85,7 +106,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
       if (await File(selected.path).length() > maxNovelCatalogBytes) {
         throw const FormatException('Catalog exceeds 256 KiB');
       }
-      await _confirmReplace(await selected.readAsBytes());
+      await _confirmImport(await selected.readAsBytes());
     } catch (error) {
       if (mounted) setState(() => _actionError = '$error');
     } finally {
@@ -120,7 +141,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
     try {
       final bytes = await fetchNovelCatalog(value, consent: true,
         fetch: widget.urlLoader);
-      await _confirmReplace(bytes);
+      await _confirmImport(bytes);
     } catch (error) {
       if (mounted) setState(() => _actionError = '$error');
     } finally {

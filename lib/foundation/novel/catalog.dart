@@ -148,6 +148,19 @@ List<NovelSourceDescriptor> _decodeNovelCatalog(List<int> bytes,
   return List.unmodifiable(sources);
 }
 
+/// Compare canonical descriptors, including review date and access status.
+String? novelCatalogConflict(List<NovelSourceDescriptor> existing,
+    List<NovelSourceDescriptor> incoming) {
+  final byKey = {for (final source in existing) source.key: source};
+  for (final source in incoming) {
+    final old = byKey[source.key];
+    if (old != null && jsonEncode(old.toJson()) != jsonEncode(source.toJson())) {
+      return source.key;
+    }
+  }
+  return null;
+}
+
 /// Catalog storage is separate from the book database. Replacement is atomic,
 /// and rejected inputs leave the last successfully imported catalog unchanged.
 class NovelCatalogStore {
@@ -170,12 +183,33 @@ class NovelCatalogStore {
 
   Future<void> replace(List<int> bytes, {DateTime? today}) async {
     final sources = decodeNovelCatalog(bytes, today: today);
+    await _save(sources, today: today, preserveExpired: false);
+  }
+
+  Future<void> merge(List<int> bytes, {DateTime? today}) async {
+    final incoming = decodeNovelCatalog(bytes, today: today);
+    final existing = await load(today: today);
+    final conflict = novelCatalogConflict(existing, incoming);
+    if (conflict != null) {
+      throw FormatException('Source conflict: $conflict. No sources added.');
+    }
+    final keys = existing.map((source) => source.key).toSet();
+    final additions = incoming.where((source) => !keys.contains(source.key));
+    if (additions.isEmpty) return;
+    await _save([...existing, ...additions], today: today, preserveExpired: true);
+  }
+
+  Future<void> _save(List<NovelSourceDescriptor> sources,
+      {DateTime? today, required bool preserveExpired}) async {
     final encoded = jsonEncode({
       'schemaVersion': 1,
       'sources': sources.map((source) => source.toJson()).toList(),
     });
     // Canonicalizing a malformed or unusual URI must not expand beyond limits.
-    decodeNovelCatalog(utf8.encode(encoded), today: today);
+    // Only the existing on-disk portion may be stale. Incoming bytes have
+    // already passed the strict decoder. Check the combined size and count.
+    _decodeNovelCatalog(utf8.encode(encoded), today: today,
+        allowExpiredForDisplay: preserveExpired);
     await file.parent.create(recursive: true);
     await writeStringAtomic(file.path, encoded);
   }

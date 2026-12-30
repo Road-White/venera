@@ -832,10 +832,9 @@ class LocalFavoritesManager with ChangeNotifier {
 
   void batchDeleteComicsInAllFolders(List<ComicID> comics) {
     _db.execute("BEGIN TRANSACTION");
-    var folderNames = _getFolderNamesWithDB();
     try {
+      var folderNames = _getFolderNamesWithDB();
       for (var comic in comics) {
-        LocalFavoriteImageProvider.delete(comic.id, comic.type.value);
         for (var folder in folderNames) {
           _db.execute("""
             delete from "$folder"
@@ -843,14 +842,15 @@ class LocalFavoritesManager with ChangeNotifier {
           """, [comic.id, comic.type.value]);
         }
       }
+      _db.execute("COMMIT");
     } catch (e) {
       Log.error("Batch Delete Comics in All Folders", e.toString());
       _db.execute("ROLLBACK");
-      return;
+      rethrow;
     }
     initCounts();
-    _db.execute("COMMIT");
     for (var comic in comics) {
+      LocalFavoriteImageProvider.delete(comic.id, comic.type.value);
       var hash = comic.id.hashCode ^ comic.type.value;
       _hashedIds.remove(hash);
     }

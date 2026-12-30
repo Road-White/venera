@@ -118,7 +118,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
         text: "Delete".tl,
         onClick: () {
           deleteComics(selectedComics.keys.toList()).then((value) {
-            if (value) {
+            if (mounted && value) {
               setState(() {
                 multiSelectMode = false;
                 selectedComics.clear();
@@ -336,7 +336,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
                   text: "Delete".tl,
                   onClick: () {
                     deleteComics([c as LocalComic]).then((value) {
-                      if (value && multiSelectMode) {
+                      if (mounted && value && multiSelectMode) {
                         setState(() {
                           multiSelectMode = false;
                           selectedComics.clear();
@@ -375,64 +375,36 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
   }
 
   Future<bool> deleteComics(List<LocalComic> comics) async {
-    bool isDeleted = false;
-    await showDialog(
-      context: App.rootContext,
-      builder: (context) {
-        bool removeComicFile = true;
-        bool removeFavoriteAndHistory = true;
-        return StatefulBuilder(builder: (context, state) {
-          return ContentDialog(
-            title: "Delete".tl,
-            content: Column(
-              children: [
-                CheckboxListTile(
-                  title: Text("Remove local favorite and history".tl),
-                  value: removeFavoriteAndHistory,
-                  onChanged: (v) {
-                    state(() {
-                      removeFavoriteAndHistory = !removeFavoriteAndHistory;
-                    });
-                  },
-                ),
-                CheckboxListTile(
-                  title: Text("Also remove files on disk".tl),
-                  value: removeComicFile,
-                  onChanged: (v) {
-                    state(() {
-                      removeComicFile = !removeComicFile;
-                    });
-                  },
-                )
-              ],
-            ),
-            actions: [
-              if (comics.length == 1 && comics.first.hasChapters)
-                TextButton(
-                  child: Text("Delete Chapters".tl),
-                  onPressed: () {
-                    context.pop();
-                    showDeleteChaptersPopWindow(context, comics.first);
-                  },
-                ),
-              FilledButton(
-                onPressed: () {
-                  context.pop();
-                  LocalManager().batchDeleteComics(
-                    comics,
-                    removeComicFile,
-                    removeFavoriteAndHistory,
-                  );
-                  isDeleted = true;
-                },
-                child: Text("Confirm".tl),
-              ),
-            ],
-          );
-        });
-      },
+    final choice = await confirmLocalDeletion(context, comics);
+    if (!mounted || choice == null) return false;
+    final chapters = choice.chapters;
+    final loading = showLoadingDialog(
+      context,
+      allowCancel: false,
+      barrierDismissible: false,
+      message: 'Deleting…'.tl,
     );
-    return isDeleted;
+    final List<DeleteResult> results;
+    try {
+      results = chapters == null
+          ? await LocalManager().batchDeleteComics(
+              comics,
+              choice.files,
+              choice.related,
+            )
+          : await LocalManager().deleteComicChapters(
+              comics.single,
+              chapters,
+              removeFileOnDisk: choice.files,
+            );
+    } finally {
+      loading.close();
+    }
+    if (!mounted) return false;
+    await showLocalDeletionResults(context, results);
+    return results.any(
+      (r) => r.issue == null || r.issue == DeleteIssue.relatedData,
+    );
   }
 
   List<MenuEntry> exportActions(List<LocalComic> comics) {
@@ -581,58 +553,192 @@ Future<void> openComicFolder(LocalComic comic) async {
   }
 }
 
-void showDeleteChaptersPopWindow(BuildContext context, LocalComic comic) {
+typedef LocalDeleteChoice = ({
+  bool files,
+  bool related,
+  List<String>? chapters,
+});
+
+Future<LocalDeleteChoice?> confirmLocalDeletion(
+  BuildContext context,
+  List<LocalComic> comics,
+) async {
+  bool removeComicFile = true;
+  bool removeFavoriteAndHistory = true;
+  final selectChapters = await showDialog<bool>(
+    context: context,
+    builder: (context) {
+      return StatefulBuilder(
+        builder: (context, state) {
+          return ContentDialog(
+            title: "Delete".tl,
+            content: Column(
+              children: [
+                CheckboxListTile(
+                  title: Text("Remove local favorite and history".tl),
+                  value: removeFavoriteAndHistory,
+                  onChanged: (v) {
+                    state(() {
+                      removeFavoriteAndHistory = !removeFavoriteAndHistory;
+                    });
+                  },
+                ),
+                CheckboxListTile(
+                  title: Text("Also remove files on disk".tl),
+                  value: removeComicFile,
+                  onChanged: (v) {
+                    state(() {
+                      removeComicFile = !removeComicFile;
+                    });
+                  },
+                ),
+              ],
+            ),
+            actions: [
+              if (comics.length == 1 && comics.first.hasChapters)
+                Flexible(
+                  child: TextButton(
+                    child: Text("Delete Chapters".tl),
+                    onPressed: () {
+                      Navigator.of(context).pop(true);
+                    },
+                  ),
+                ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: Text("Confirm".tl),
+              ),
+            ],
+          );
+        },
+      );
+    },
+  );
+  if (selectChapters == null || !context.mounted) return null;
+  final chapters = selectChapters
+      ? await showDeleteChaptersPopWindow(context, comics.single)
+      : null;
+  if (selectChapters && (chapters == null || chapters.isEmpty)) return null;
+  return (
+    files: removeComicFile,
+    related: !selectChapters && removeFavoriteAndHistory,
+    chapters: chapters,
+  );
+}
+
+Future<void> showLocalDeletionResults(
+  BuildContext context,
+  List<DeleteResult> results,
+) async {
+  final removed = results
+      .where((r) => r.issue == null || r.issue == DeleteIssue.relatedData)
+      .length;
+  final summary = '${"Deleted".tl}: $removed/${results.length}';
+  if (results.every((r) => r.issue == null)) {
+    context.showMessage(message: summary);
+    return;
+  }
+  await showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(summary),
+      content: SizedBox(
+        width: 400,
+        child: ListView.builder(
+          shrinkWrap: true,
+          itemCount: results.length,
+          itemBuilder: (context, i) {
+            final item = results[i];
+            final message = switch (item.issue) {
+              null => "Deleted",
+              DeleteIssue.busy =>
+                'Download or deletion in progress. Try again later.',
+              DeleteIssue.changed => 'Item changed. Refresh and try again.',
+              DeleteIssue.unsafeDirectory =>
+                'Cannot verify a private comic folder. Uncheck disk removal to remove only the record.',
+              DeleteIssue.fileFailure =>
+                'File removal incomplete. Check storage access and retry. Record kept.',
+              DeleteIssue.databaseFailure =>
+                'Could not update the local library.',
+              DeleteIssue.filesRemoved =>
+                'Files removed but library update failed. Refresh and retry without disk removal.',
+              DeleteIssue.relatedData =>
+                'Library entry removed. Check favorites and history for incomplete cleanup.',
+            };
+            return ListTile(
+              title: Text(item.label),
+              subtitle: Text(message.tl),
+            );
+          },
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text('OK'.tl),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<List<String>?> showDeleteChaptersPopWindow(
+  BuildContext context,
+  LocalComic comic,
+) {
   var chapters = <String>[];
 
-  showPopUpWidget(
+  return showPopUpWidget<List<String>?>(
     context,
     PopUpWidgetScaffold(
-      title: "Delete Chapters".tl,
-      body: StatefulBuilder(builder: (context, setState) {
-        return Column(
-          children: [
-            Expanded(
-              child: ListView.builder(
-                itemCount: comic.downloadedChapters.length,
-                itemBuilder: (context, index) {
-                  var id = comic.downloadedChapters[index];
-                  var chapter = comic.chapters![id] ?? "Unknown Chapter";
-                  return CheckboxListTile(
-                    title: Text(chapter),
-                    value: chapters.contains(id),
-                    onChanged: (v) {
-                      setState(() {
-                        if (v == true) {
-                          chapters.add(id);
-                        } else {
-                          chapters.remove(id);
-                        }
-                      });
-                    },
-                  );
-                },
+      title: "Chapters".tl,
+      body: StatefulBuilder(
+        builder: (context, setState) {
+          return Column(
+            children: [
+              Expanded(
+                child: ListView.builder(
+                  itemCount: comic.downloadedChapters.length,
+                  itemBuilder: (context, index) {
+                    var id = comic.downloadedChapters[index];
+                    var chapter = comic.chapters![id] ?? "Unknown Chapter";
+                    return CheckboxListTile(
+                      title: Text(chapter),
+                      value: chapters.contains(id),
+                      onChanged: (v) {
+                        setState(() {
+                          if (v == true) {
+                            chapters.add(id);
+                          } else {
+                            chapters.remove(id);
+                          }
+                        });
+                      },
+                    );
+                  },
+                ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.all(8.0),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  FilledButton(
-                    onPressed: () {
-                      Future.delayed(const Duration(milliseconds: 200), () {
-                        LocalManager().deleteComicChapters(comic, chapters);
-                      });
-                      App.rootContext.pop();
-                    },
-                    child: Text("Submit".tl),
-                  )
-                ],
+              Padding(
+                padding: const EdgeInsets.all(8.0),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    FilledButton(
+                      onPressed: chapters.isEmpty
+                          ? null
+                          : () => Navigator.of(
+                              context,
+                              rootNavigator: true,
+                            ).pop(chapters),
+                      child: Text("Submit".tl),
+                    ),
+                  ],
+                ),
               ),
-            )
-          ],
-        );
-      }),
+            ],
+          );
+        },
+      ),
     ),
   );
 }

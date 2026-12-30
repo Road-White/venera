@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'dart:isolate';
 
 import 'package:flutter/widgets.dart' show ChangeNotifier;
 import 'package:flutter_saf/flutter_saf.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
@@ -15,6 +15,8 @@ import 'package:venera/utils/io.dart';
 
 import 'app.dart';
 import 'history.dart';
+
+part 'local_deletion.dart';
 
 class LocalComic with HistoryMixin implements Comic {
   @override
@@ -558,119 +560,54 @@ class LocalManager with ChangeNotifier {
     downloadingTasks.first.resume();
   }
 
-  void deleteComic(LocalComic c, [bool removeFileOnDisk = true]) {
-    if (removeFileOnDisk) {
-      var dir = Directory(FilePath.join(path, c.directory));
-      dir.deleteIgnoreError(recursive: true);
-    }
-    // Deleting a local comic means that it's no longer available, thus both favorite and history should be deleted.
-    if (c.comicType == ComicType.local) {
-      if (HistoryManager().find(c.id, c.comicType) != null) {
-        HistoryManager().remove(c.id, c.comicType);
-      }
-      var folders = LocalFavoritesManager().find(c.id, c.comicType);
-      for (var f in folders) {
-        LocalFavoritesManager().deleteComicWithId(f, c.id, c.comicType);
-      }
-    }
-    remove(c.id, c.comicType);
+  late final LocalDeletion _deletion = LocalDeletion(
+    _db,
+    () => path,
+    (c) =>
+        isDownloading(c.id, c.comicType) ||
+        downloadingTasks.any(
+          (task) =>
+              task.path != null &&
+              LocalDeletion._overlap(c.baseDir, task.path!),
+        ),
+    (ids) {
+      LocalFavoritesManager().batchDeleteComicsInAllFolders(ids);
+      HistoryManager().batchDeleteHistories(ids);
+    },
+  );
+
+  Future<List<DeleteResult>> deleteComic(
+    LocalComic c, [
+    bool removeFileOnDisk = true,
+  ]) =>
+      batchDeleteComics([c], removeFileOnDisk, c.comicType == ComicType.local);
+
+  Future<List<DeleteResult>> deleteComicChapters(
+    LocalComic c,
+    List<String> chapters, {
+    bool removeFileOnDisk = true,
+  }) => _delete([c], removeFileOnDisk, false, chapters);
+
+  Future<List<DeleteResult>> batchDeleteComics(
+    List<LocalComic> comics, [
+    bool removeFileOnDisk = true,
+    bool removeFavoriteAndHistory = true,
+  ]) => _delete(comics, removeFileOnDisk, removeFavoriteAndHistory, null);
+
+  Future<List<DeleteResult>> _delete(
+    List<LocalComic> comics,
+    bool files,
+    bool related,
+    List<String>? chapters,
+  ) async {
+    final results = await _deletion.run(
+      comics,
+      files: files,
+      related: related,
+      chapters: chapters,
+    );
     notifyListeners();
-  }
-
-  void deleteComicChapters(LocalComic c, List<String> chapters) {
-    if (chapters.isEmpty) {
-      return;
-    }
-    var newDownloadedChapters = c.downloadedChapters
-        .where((e) => !chapters.contains(e))
-        .toList();
-    if (newDownloadedChapters.isNotEmpty) {
-      _db.execute(
-        'UPDATE comics SET downloadedChapters = ? WHERE id = ? AND comic_type = ?;',
-        [
-          jsonEncode(newDownloadedChapters),
-          c.id,
-          c.comicType.value,
-        ],
-      );
-    } else {
-      _db.execute(
-        'DELETE FROM comics WHERE id = ? AND comic_type = ?;',
-        [c.id, c.comicType.value],
-      );
-    }
-    var shouldRemovedDirs = <Directory>[];
-    for (var chapter in chapters) {
-      var dir = Directory(FilePath.join(
-        c.baseDir,
-        getChapterDirectoryName(chapter),
-      ));
-      if (dir.existsSync()) {
-        shouldRemovedDirs.add(dir);
-      }
-    }
-    if (shouldRemovedDirs.isNotEmpty) {
-      _deleteDirectories(shouldRemovedDirs);
-    }
-    notifyListeners();
-  }
-
-  void batchDeleteComics(List<LocalComic> comics, [bool removeFileOnDisk = true, bool removeFavoriteAndHistory = true]) {
-    if (comics.isEmpty) {
-      return;
-    }
-
-    var shouldRemovedDirs = <Directory>[];
-    _db.execute('BEGIN TRANSACTION;');
-    try {
-      for (var c in comics) {
-        if (removeFileOnDisk) {
-          var dir = Directory(FilePath.join(path, c.directory));
-          if (dir.existsSync()) {
-            shouldRemovedDirs.add(dir);
-          }
-        }
-        _db.execute(
-          'DELETE FROM comics WHERE id = ? AND comic_type = ?;',
-          [c.id, c.comicType.value],
-        );
-      }
-    }
-    catch(e, s) {
-      Log.error("LocalManager", "Failed to batch delete comics: $e", s);
-      _db.execute('ROLLBACK;');
-      return;
-    }
-    _db.execute('COMMIT;');
-
-    var comicIDs = comics.map((e) => ComicID(e.comicType, e.id)).toList();
-
-    if (removeFavoriteAndHistory) {
-      LocalFavoritesManager().batchDeleteComicsInAllFolders(comicIDs);
-      HistoryManager().batchDeleteHistories(comicIDs);
-    }
-
-    notifyListeners();
-
-    if (removeFileOnDisk) {
-      _deleteDirectories(shouldRemovedDirs);
-    }
-  }
-
-  /// Deletes the directories in a separate isolate to avoid blocking the UI thread.
-  static void _deleteDirectories(List<Directory> directories) {
-    Isolate.run(() async {
-      await SAFTaskWorker().init();
-      for (var dir in directories) {
-        try {
-          if (dir.existsSync()) {
-            await dir.delete(recursive: true);
-          }
-        } catch (e) {
-          continue;
-        }
-      }
-    });
+    return results;
   }
 
   static String getChapterDirectoryName(String name) {

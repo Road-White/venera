@@ -65,6 +65,8 @@ jobs:
         with:
           name: android-test-apks
           path: android-test-apks
+      - name: Check local deletion test safeguards
+        run: python3 -m unittest discover -s scripts -p test_local_delete_android_e2e.py
       - name: Verify download
         run: (cd android-test-apks && sha256sum --check SHA256SUMS)
       - name: Detect usable KVM or record software acceleration fallback
@@ -87,7 +89,7 @@ jobs:
             echo "KVM unavailable; attempting real software-emulated Android boot" | tee -a android-test-output/kvm.txt
             echo "disable=true" >> "$GITHUB_OUTPUT"
           fi
-      - name: Install, launch and observe release APK
+      - name: Install, launch, observe release APK and verify local deletion
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
@@ -98,7 +100,7 @@ jobs:
           profile: pixel_6
           avd-name: venera-ci-test
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: bash scripts/android_emulator_smoke.sh android-test-apks android-test-output
+          script: bash scripts/android_emulator_smoke.sh android-test-apks android-test-output && python3 scripts/local_delete_android_e2e.py android-test-output/local-delete
       - name: Archive emulator evidence
         if: always()
         uses: actions/upload-artifact@v4

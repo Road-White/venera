@@ -254,6 +254,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
   }
 
   void addImageFavorite() async {
+    if (context.reader.images == null) return;
     try {
       if (context.reader.images![0].contains('file://')) {
         showToast(
@@ -855,6 +856,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
   Future<int?> selectImage() async {
     var reader = context.reader;
     var imageViewController = context.reader._imageViewController;
+    if (imageViewController == null) return null;
 
     bool needsSelection = false;
     int? singleImageIndex;
@@ -883,7 +885,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
       if (location == null) {
         return null;
       }
-      var imageKey = imageViewController!.getImageKeyByOffset(location);
+      var imageKey = imageViewController.getImageKeyByOffset(location);
       if (imageKey == null) {
         return null;
       }

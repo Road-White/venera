@@ -1,3 +1,4 @@
+import 'package:venera/pages/novel/text_search_page.dart';
 import 'package:flutter/material.dart';
 import 'package:venera/pages/novel/novel_widgets.dart';
 import 'package:venera/foundation/novel/store.dart';
@@ -255,38 +256,12 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   }
 
   Future<void> _search() async {
-    var query = '';
-    final result = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(_label(context, 'Find text', '查找文字')),
-        content: TextField(
-          autofocus: true,
-          onChanged: (value) => query = value,
-          onSubmitted: (value) => Navigator.pop(dialogContext, value),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, query),
-            child: Text(_label(context, 'Find', '查找')),
-          ),
-        ],
+    final page = await Navigator.of(context).push<int>(
+      MaterialPageRoute(
+        builder: (_) => NovelTextSearchPage(pages: widget.pages, current: _page),
       ),
     );
-    if (!mounted || result == null || result.trim().isEmpty) return;
-    final needle = result.trim().toLowerCase();
-    for (var i = 1; i <= widget.pages.length; i++) {
-      final candidate = (_page + i) % widget.pages.length;
-      if (widget.pages[candidate].toLowerCase().contains(needle)) {
-        await _move(candidate);
-        return;
-      }
-    }
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(_label(context, 'No matching page', '未找到匹配页')),
-      ));
-    }
+    if (mounted && page != null) await _move(page);
   }
 
   @override

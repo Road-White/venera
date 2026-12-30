@@ -271,11 +271,12 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
 
 class OpdsPreviewPage extends StatefulWidget {
   const OpdsPreviewPage({super.key, required this.source, required this.preview,
-    this.bookStore, this.importLoader});
+    this.bookStore, this.importLoader, this.searchLoader});
   final NovelSourceDescriptor source;
   final OpdsPreview preview;
   final NovelStore? bookStore;
   final Future<NovelBook> Function(OpdsPublication publication)? importLoader;
+  final Future<OpdsPreview> Function(String terms)? searchLoader;
 
   @override
   State<OpdsPreviewPage> createState() => _OpdsPreviewPageState();
@@ -283,6 +284,66 @@ class OpdsPreviewPage extends StatefulWidget {
 
 class _OpdsPreviewPageState extends State<OpdsPreviewPage> {
   bool _busy = false;
+  late OpdsPreview _preview;
+  final _query = TextEditingController();
+  String? _searchError;
+
+  @override
+  void initState() {
+    super.initState();
+    _preview = widget.preview;
+  }
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    if (_busy || widget.preview.searchEndpoint == null) return;
+    final terms = _query.text.trim();
+    if (terms.isEmpty || terms.length > 128 ||
+        terms.contains(RegExp(r'[\x00-\x1f\x7f]'))) {
+      setState(() => _searchError = _label(context,
+        'Enter 1–128 search characters.', '请输入 1–128 个搜索字符。'));
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(_label(context, 'Search online catalog?', '搜索在线目录？')),
+        content: Text(_label(context,
+          'Send the search “$terms” to ${widget.source.catalogUrl.host} if you are authorized to use this source. Only matching metadata will be requested.',
+          '如果你有权使用此来源，将搜索词“$terms”发送到 ${widget.source.catalogUrl.host}。仅请求匹配的目录元数据。')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(_label(context, 'Cancel', '取消'))),
+          TextButton(onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(_label(context, 'Search once', '仅搜索一次'))),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    if (!widget.source.canAccess()) {
+      setState(() => _searchError = _label(context,
+        'Source review expired. Import an updated catalog.', '书源复核已过期，请导入新版书源。'));
+      return;
+    }
+    setState(() { _busy = true; _searchError = null; });
+    try {
+      final loader = widget.searchLoader;
+      final result = loader == null
+          ? await searchOpds(widget.source, widget.preview, terms, consent: true)
+          : await loader(terms);
+      if (mounted) setState(() => _preview = result);
+    } catch (error) {
+      if (mounted) setState(() => _searchError = '$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
 
   Future<void> _import(OpdsPublication book) async {
     final store = widget.bookStore;
@@ -334,12 +395,43 @@ class _OpdsPreviewPageState extends State<OpdsPreviewPage> {
               'Metadata preview only. An eligible open-access TXT may be imported with separate confirmation; no automatic downloads.',
               '仅预览目录元数据。符合条件的开放授权 TXT 可单独确认后导入；不会自动下载。')),
           ),
+          if (widget.preview.searchEndpoint != null && widget.source.canAccess())
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                TextField(
+                  controller: _query,
+                  enabled: !_busy,
+                  maxLength: 128,
+                  textInputAction: TextInputAction.search,
+                  decoration: novelSearchDecoration(context,
+                    _label(context, 'Title or author', '书名或作者')),
+                  onSubmitted: (_) => _search(),
+                ),
+                Wrap(spacing: 8, children: [
+                  FilledButton.tonalIcon(
+                    onPressed: _busy ? null : _search,
+                    icon: const Icon(Icons.search),
+                    label: Text(_label(context, 'Search catalog', '搜索目录')),
+                  ),
+                  if (!identical(_preview, widget.preview))
+                    TextButton(onPressed: _busy ? null : () => setState(() {
+                      _preview = widget.preview; _searchError = null;
+                      _query.clear();
+                    }), child: Text(_label(context, 'Back to catalog', '返回目录'))),
+                ]),
+              ]),
+            ),
+          if (_searchError != null)
+            Padding(padding: const EdgeInsets.all(12),
+              child: Text(_searchError!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error))),
           if (_busy) const LinearProgressIndicator(),
-          if (widget.preview.truncated)
+          if (_preview.truncated)
             Text(_label(context, 'Results limited to the first 200 publications.', '最多显示前 200 项。')),
-          if (widget.preview.publications.isEmpty)
+          if (_preview.publications.isEmpty)
             Text(_label(context, 'No publications in this feed page.', '此目录页无书籍条目。')),
-          for (final book in widget.preview.publications)
+          for (final book in _preview.publications)
             ListTile(title: Text(book.title),
               subtitle: book.authors.isEmpty ? null : Text(book.authors.join(', ')),
               trailing: widget.bookStore == null || book.openTextUrl == null ? null : IconButton(

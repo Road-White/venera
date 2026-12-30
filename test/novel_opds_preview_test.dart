@@ -82,6 +82,64 @@ void main() {
     expect(result.publications.single.title, 'Allowed preview');
   });
 
+  test('recognizes a single same-origin OPDS 2 query template only', () {
+    Map<String, dynamic> link(String href) => {'rel': 'search',
+      'type': 'application/opds+json', 'templated': true, 'href': href};
+    final base = Uri.parse('https://example.org/opds/');
+    final preview = decodeOpdsPreview(feed({'links': [link('search{?query}')]}),
+      origin: base);
+    expect(preview.searchEndpoint, Uri.parse('https://example.org/opds/search'));
+    for (final href in ['https://elsewhere.example/search{?query}',
+      'https://user:pass@example.org/search{?query}', 'http://example.org/search{?query}',
+      'search?token=123{?query}', 'search#x{?query}', 'search{?query,page}',
+      'search{?other}', '//example.org/search{?query}', 'search/{id}{?query}']) {
+      expect(decodeOpdsPreview(feed({'links': [link(href)]}), origin: base)
+        .searchEndpoint, isNull, reason: href);
+    }
+    expect(decodeOpdsPreview(feed({'links': [
+      link('search{?query}'), link('other{?query}'),
+    ]}), origin: base).searchEndpoint, isNull);
+    expect(decodeOpdsPreview(feed({'links': [
+      {...link('search{?query}'), 'templated': false},
+    ]}), origin: base).searchEndpoint, isNull);
+  });
+
+  test('search constructs one encoded query after consent and never follows links', () async {
+    final preview = OpdsPreview(const [], false,
+      searchEndpoint: Uri.parse('https://example.org/search'));
+    var calls = 0;
+    Future<List<int>> fetch(Uri url) async {
+      calls++;
+      expect(url.origin, 'https://example.org');
+      expect(url.path, '/search');
+      expect(url.queryParametersAll, {'query': ['中文 & page=2 ? #']});
+      return feed({'publications': [book('Matching book')],
+        'navigation': [{'href': 'https://elsewhere.example/ignore'}]});
+    }
+    for (final terms in ['', '   ', 'a' * 129, 'a\nb']) {
+      await expectLater(searchOpds(descriptor(), preview, terms,
+        consent: true, fetch: fetch, today: today), throwsFormatException);
+    }
+    await expectLater(searchOpds(descriptor(), preview, 'hello',
+      consent: false, fetch: fetch, today: today), throwsFormatException);
+    for (final source in [descriptor(status: 'disabled'), descriptor(format: 'opds1'),
+      descriptor(reviewed: '2025-01-01')]) {
+      await expectLater(searchOpds(source, preview, 'hello',
+        consent: true, fetch: fetch, today: today), throwsFormatException);
+    }
+    for (final endpoint in [Uri.parse('https://elsewhere.example/search'),
+      Uri.parse('https://example.org/search?token=secret')]) {
+      await expectLater(searchOpds(descriptor(), OpdsPreview(const [], false,
+        searchEndpoint: endpoint), 'hello', consent: true, fetch: fetch, today: today),
+        throwsFormatException);
+    }
+    expect(calls, 0);
+    final result = await searchOpds(descriptor(), preview, ' 中文 & page=2 ? # ',
+      consent: true, fetch: fetch, today: today);
+    expect(calls, 1);
+    expect(result.publications.single.title, 'Matching book');
+  });
+
   test('public-address gate rejects special-use IPv4 and all IPv6', () {
     for (final value in [
       '0.0.0.1', '10.0.0.1', '100.64.0.1', '127.0.0.1',

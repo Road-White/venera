@@ -9,6 +9,8 @@ on:
       - 'examples/novel-source/**'
       - 'scripts/novel_android_e2e.py'
       - 'scripts/test_novel_android_e2e.py'
+      - 'scripts/android_ci_readiness.py'
+      - 'scripts/test_android_ci_readiness.py'
       - 'scripts/android_emulator_smoke.sh'
       - 'scripts/build_android_test_apks.sh'
       - '.github/workflows/novel-android-e2e.yml'
@@ -20,6 +22,8 @@ on:
       - 'lib/pages/home_page.dart'
       - 'scripts/novel_android_e2e.py'
       - 'scripts/test_novel_android_e2e.py'
+      - 'scripts/android_ci_readiness.py'
+      - 'scripts/test_android_ci_readiness.py'
       - 'scripts/android_emulator_smoke.sh'
       - 'scripts/build_android_test_apks.sh'
       - '.github/workflows/novel-android-e2e.yml'
@@ -86,6 +90,8 @@ jobs:
         with:
           name: novel-android-test-apks
           path: android-test-apks
+      - name: Check boot readiness safeguards
+        run: python3 -m unittest discover -s scripts -p test_android_ci_readiness.py
       - name: Verify download
         run: (cd android-test-apks && sha256sum --check SHA256SUMS)
       - name: Detect usable KVM or record software acceleration fallback

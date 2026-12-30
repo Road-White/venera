@@ -67,6 +67,8 @@ jobs:
           path: android-test-apks
       - name: Check local deletion test safeguards
         run: python3 -m unittest discover -s scripts -p test_local_delete_android_e2e.py
+      - name: Check boot readiness safeguards
+        run: python3 -m unittest discover -s scripts -p test_android_ci_readiness.py
       - name: Verify download
         run: (cd android-test-apks && sha256sum --check SHA256SUMS)
       - name: Detect usable KVM or record software acceleration fallback

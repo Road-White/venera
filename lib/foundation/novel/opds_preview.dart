@@ -17,9 +17,11 @@ class OpdsPublication {
 }
 
 class OpdsPreview {
-  const OpdsPreview(this.publications, this.truncated);
+  const OpdsPreview(this.publications, this.truncated, {this.searchEndpoint});
   final List<OpdsPublication> publications;
   final bool truncated;
+  // A checked template endpoint without any query. Never fetched automatically.
+  final Uri? searchEndpoint;
 }
 
 String? _text(dynamic value) {
@@ -85,6 +87,36 @@ Uri? _openTextLink(dynamic links, Uri? origin) {
   return null;
 }
 
+/// Support only the common OPDS 2 RFC 6570 query template {?query}.
+/// Prefer no search over guessing at a different template or authority.
+Uri? _opdsSearchEndpoint(dynamic links, Uri? origin) {
+  if (links is! List || origin == null) return null;
+  Uri? result;
+  for (final link in links.take(50)) {
+    if (link is! Map<String, dynamic> || link['type'] != 'application/opds+json' ||
+        link['templated'] != true || link['href'] is! String ||
+        link.containsKey('properties')) continue;
+    final rel = link['rel'];
+    if (!(rel == 'search' || rel is List && rel.contains('search'))) continue;
+    final href = link['href'] as String;
+    const suffix = '{?query}';
+    if (!href.endsWith(suffix)) continue;
+    final path = href.substring(0, href.length - suffix.length);
+    if (path.isEmpty || path.contains('{') || path.contains('}') ||
+        path.startsWith('//')) continue;
+    final endpoint = sameOriginTextUrl(origin, path);
+    if (endpoint == null) continue;
+    try {
+      validateNovelUrl(endpoint.toString());
+    } on FormatException {
+      continue;
+    }
+    if (result != null && endpoint != result) return null;
+    result = endpoint;
+  }
+  return result;
+}
+
 /// Metadata preview; no links are followed automatically. Only an explicitly
 /// open-access, same-origin TXT acquisition is retained as a user action.
 OpdsPreview decodeOpdsPreview(List<int> bytes, {Uri? origin}) {
@@ -133,7 +165,8 @@ OpdsPreview decodeOpdsPreview(List<int> bytes, {Uri? origin}) {
     }
     if (groups.length > 50) truncated = true;
   }
-  return OpdsPreview(List.unmodifiable(books), truncated);
+  return OpdsPreview(List.unmodifiable(books), truncated,
+      searchEndpoint: _opdsSearchEndpoint(json['links'], origin));
 }
 
 /// Restrict the preview to public IPv4 unicast addresses. No IPv6, multicast,
@@ -170,6 +203,34 @@ Future<OpdsPreview> previewOpds(NovelSourceDescriptor source, {
   return decodeOpdsPreview(bytes, origin: checked.catalogUrl);
 }
 
+/// Search exactly one catalog page with the user's explicitly submitted terms.
+/// The only query-bearing URL is constructed here, never taken from a feed or
+/// source configuration. No suggestions, automatic pagination or redirects.
+Future<OpdsPreview> searchOpds(NovelSourceDescriptor source, OpdsPreview preview,
+    String terms, {required bool consent, OpdsFetch? fetch, DateTime? today}) async {
+  if (!consent) throw const FormatException('Explicit search consent required');
+  final checked = _reviewedSource(source, today);
+  final endpoint = preview.searchEndpoint;
+  if (endpoint == null ||
+      sameOriginTextUrl(checked.catalogUrl, endpoint.toString()) != endpoint) {
+    throw const FormatException('No eligible OPDS search endpoint');
+  }
+  validateNovelUrl(endpoint.toString());
+  final query = terms.trim();
+  if (query.isEmpty || query.length > 128 ||
+      query.contains(RegExp(r'[\x00-\x1f\x7f]'))) {
+    throw const FormatException('Search must be between 1 and 128 characters');
+  }
+  final url = endpoint.replace(queryParameters: {'query': query});
+  if (url.toString().length > 2048) {
+    throw const FormatException('Search address exceeds size limit');
+  }
+  final loader = fetch ?? ((Uri url) =>
+      _fetchValidatedResource(url, 'application/opds+json', maxOpdsBytes));
+  final bytes = await loader(url);
+  return decodeOpdsPreview(bytes, origin: endpoint);
+}
+
 NovelSourceDescriptor _reviewedSource(NovelSourceDescriptor source, DateTime? today) {
   final checked = decodeNovelCatalog(
     utf8.encode(jsonEncode({'schemaVersion': 1, 'sources': [source.toJson()]})),
@@ -200,6 +261,13 @@ Future<NovelBook> importOpdsText(NovelSourceDescriptor source, OpdsPublication p
 Future<List<int>> fetchNovelResource(Uri url, String mimeType, int maxBytes,
     {bool allowPlainJson = false}) async {
   validateNovelUrl(url.toString());
+  return _fetchValidatedResource(url, mimeType, maxBytes,
+      allowPlainJson: allowPlainJson);
+}
+
+// Only called with a validated query-free URL or searchOpds' single encoded query.
+Future<List<int>> _fetchValidatedResource(Uri url, String mimeType, int maxBytes,
+    {bool allowPlainJson = false}) async {
   final types = {mimeType, if (allowPlainJson && mimeType == 'application/json') 'text/plain'};
   final client = HttpClient()
     ..connectionTimeout = _timeout

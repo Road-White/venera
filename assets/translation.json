@@ -1,5 +1,8 @@
 {
   "zh_CN": {
+    "Chapter loading timed out": "章节加载超时",
+    "This chapter has no pages": "本章没有图片",
+    "Failed to load chapter": "章节加载失败",
     "Home": "主页",
     "Favorites": "收藏",
     "Explore": "发现",
@@ -442,6 +445,9 @@
     "Mouse scroll speed": "鼠标滚动速度"
   },
   "zh_TW": {
+    "Chapter loading timed out": "章節載入逾時",
+    "This chapter has no pages": "本章沒有圖片",
+    "Failed to load chapter": "章節載入失敗",
     "Home": "首頁",
     "Favorites": "收藏",
     "Explore": "探索",

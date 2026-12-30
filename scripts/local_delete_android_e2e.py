@@ -140,16 +140,62 @@ def picker(out, step, *labels):
     return None
 
 
-def grant_target(tree, name):
-    allow = find_label(tree, ["Allow", "ALLOW"])
-    if allow is None or allow.get("package") not in PICKERS:
+DEVICE = "sdk_gphone64_x86_64"
+
+
+def unique_visible(nodes):
+    if len(nodes) != 1:
         return None
-    for node in tree.iter("node"):
-        text = node.get("text", "")
-        if (node.get("package") == allow.get("package") and re.search(r"(?<![\w.-])" + re.escape(name) + r"(?![\w.-])", text)
-                and re.search(r"\bvenera\b", text, re.I) and "access" in text.lower()):
-            return allow
-    return None
+    node = nodes[0]
+    if node.get("enabled") != "true" or node.get("visible-to-user") == "false":
+        return None
+    if not re.fullmatch(r"\[\d+,\d+\]\[\d+,\d+\]", node.get("bounds", "")):
+        return None
+    try:
+        find_bounds(node)
+    except AssertionError:
+        return None
+    return node
+
+
+def picker_step(tree, name, depth):
+    """Only navigate device / Download / this run's fixture, in that order."""
+    if not re.fullmatch(r"S[0-9a-f]{6}", name) or depth not in (0, 1, 2):
+        return None
+    nodes = list(tree.iter("node"))
+    packages = {n.get("package") for n in nodes}
+    if len(packages) != 1 or not packages <= PICKERS:
+        return None
+    prefix = packages.pop() + ":id/"
+    path = [DEVICE, "Download", name]
+    crumbs = [n for n in nodes if n.get("resource-id") == prefix + "breadcrumb_text"]
+    if [n.get("text") for n in crumbs] != path[:depth+1] or unique_visible(crumbs[-1:]) is None:
+        return None
+    target = path[depth+1] if depth < 2 else "1.png"
+    titles = [n for n in nodes if n.get("resource-id") == "android:id/title"]
+    title = unique_visible([n for n in titles if n.get("text") == target])
+    if title is None:
+        return None
+    if depth == 2:
+        if len(titles) != 1:
+            return None
+        return unique_visible([n for n in nodes if n.get("resource-id") == "android:id/button1"
+                               and n.get("text", "").upper() == "USE THIS FOLDER"])
+    cards = [n for n in nodes if n.get("resource-id") == prefix + "item_root"
+             and n.get("clickable") == "true" and title in n.iter("node")]
+    return title if unique_visible(cards) is not None else None
+
+
+def grant_target(tree, name):
+    nodes = list(tree.iter("node"))
+    packages = {n.get("package") for n in nodes}
+    if len(packages) != 1 or not packages <= PICKERS or not re.fullmatch(r"S[0-9a-f]{6}", name):
+        return None
+    prompt = re.compile(r"(?i:allow venera to access files in )" + name + r"\?")
+    if sum(bool(prompt.fullmatch(n.get("text", ""))) for n in nodes) != 1:
+        return None
+    return unique_visible([n for n in nodes if n.get("text") in ("Allow", "ALLOW")
+                           and n.get("resource-id") == "android:id/button1"])
 
 
 def saf(out, name, retained):
@@ -162,26 +208,14 @@ def saf(out, name, retained):
     app(out, "saf-single", "Single Comic")
     checkbox(out, "saf-copy", "Copy to app local path", False)
     tap(app(out, "saf-import", "Select"))
-    folder = picker(out, "saf-start", name)
-    if folder is None:
-        drawer = picker(out, "saf-drawer", "Show roots", "Open navigation drawer", "Open from")
-        if drawer is None:
-            return "NOT RUN: no safe picker navigation"
-        tap(drawer)
-        downloads = picker(out, "saf-downloads", "Downloads")
-        if downloads is None:
-            return "NOT RUN: no Downloads root"
-        tap(downloads)
-        folder = picker(out, "saf-folder", name)
-    if folder is None:
-        return "NOT RUN: exact test folder unavailable"
-    tap(folder)
-    use = picker(out, "saf-use", "Use this folder", "USE THIS FOLDER")
-    tree = dump(out, "saf-target")
-    if use is None or find_label(tree, [name]) is None or find_label(tree, ["1.png"]) is None:
-        return "NOT RUN: could not verify selected folder"
-    shot(out, "saf-target")
-    tap(use)
+    for depth, (step, label) in enumerate([
+            ("saf-start", "Download"), ("saf-download", name), ("saf-target", "1.png")]):
+        picker(out, step, label)
+        target = picker_step(dump(out, step), name, depth)
+        shot(out, step)
+        if target is None:
+            return f"NOT RUN: unverified DocumentsUI path or target at {step}"
+        tap(target)
     picker(out, "saf-grant", "Allow", "ALLOW")
     button = grant_target(dump(out, "saf-grant"), name)
     if button is None:

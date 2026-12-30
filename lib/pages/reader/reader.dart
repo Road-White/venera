@@ -32,6 +32,7 @@ import 'package:venera/foundation/local.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/foundation/res.dart';
 import 'package:venera/network/images.dart';
+import 'package:venera/pages/reader/chapter_load.dart';
 import 'package:venera/pages/settings/settings_page.dart';
 import 'package:venera/utils/clipboard_image.dart';
 import 'package:venera/utils/data_sync.dart';
@@ -298,7 +299,9 @@ class _ReaderState extends State<Reader>
             builder: (context) {
               return _ReaderScaffold(
                 child: _ReaderGestureDetector(
-                  child: _ReaderImages(key: Key(chapter.toString())),
+                  child: _ReaderImages(
+                    key: ValueKey((cid, type, chapter, eid)),
+                  ),
                 ),
               );
             },
@@ -328,7 +331,7 @@ class _ReaderState extends State<Reader>
   Timer? _updateHistoryTimer;
 
   void updateHistory() {
-    if (history != null) {
+    if (history != null && !isLoading && images != null) {
       // page >= maxPage handles both last image page and chapter comments page
       if (page >= maxPage) {
         /// Record the last image of chapter
@@ -614,6 +617,8 @@ abstract mixin class _ReaderLocation {
 
   bool get isLoading;
 
+  set isLoading(bool value);
+
   String get cid;
 
   ComicType get type;
@@ -628,6 +633,7 @@ abstract mixin class _ReaderLocation {
   void onPageChanged();
 
   void setPage(int page) {
+    if (isLoading) return;
     // Prevent page change during animation
     if (_animationCount > 0 && _pendingPage != null && page != _pendingPage) {
       return;
@@ -652,7 +658,7 @@ abstract mixin class _ReaderLocation {
   int _animationCount = 0;
 
   bool toPage(int page) {
-    if (_validatePage(page)) {
+    if (!isLoading && _imageViewController != null && _validatePage(page)) {
       if (page == this.page && page != 1 && page != totalPages) {
         return false;
       }
@@ -696,9 +702,12 @@ abstract mixin class _ReaderLocation {
   }
 
   bool toChapter(int c, {bool toLastPage = false}) {
-    if (_validateChapter(c) && !isLoading) {
+    if (_validateChapter(c) && !isLoading && !isPageAnimating) {
+      if (c == chapter) return toPage(toLastPage ? maxPage : 1);
+      isLoading = true;
       chapter = c;
-      page = 1;
+      // Do not record the new chapter with the previous chapter's images.
+      _page = 1;
       _jumpToLastPageOnLoad = toLastPage;
       update();
       return true;

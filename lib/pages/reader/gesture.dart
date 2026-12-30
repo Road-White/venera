@@ -199,6 +199,7 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
   }
 
   void onTap(Offset location) {
+    if (!mounted || reader._imageViewController == null) return;
     if (reader._imageViewController!.handleOnTap(location)) {
       return;
     } else if (context.readerScaffold.isOpen) {
@@ -307,13 +308,13 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
             context.pop();
           },
         ),
-        if (App.isDesktop && !reader.isLoading)
+        if (App.isDesktop && reader._imageViewController != null)
           MenuEntry(
             icon: Icons.copy,
             text: "Copy Image".tl,
             onClick: () => copyImage(location),
           ),
-        if (!reader.isLoading)
+        if (reader._imageViewController != null)
           MenuEntry(
             icon: Icons.download_outlined,
             text: "Save Image".tl,
@@ -344,7 +345,7 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
 
   void copyImage(Offset location) async {
     var controller = reader._imageViewController;
-    var image = await controller!.getImageByOffset(location);
+    var image = await controller?.getImageByOffset(location);
     if (image != null) {
       writeImageToClipboard(image);
     } else {
@@ -354,7 +355,7 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
 
   void saveImage(Offset location) async {
     var controller = reader._imageViewController;
-    var image = await controller!.getImageByOffset(location);
+    var image = await controller?.getImageByOffset(location);
     if (image != null) {
       var filetype = detectFileType(image);
       saveFile(filename: "image${filetype.ext}", data: image);

@@ -27,8 +27,8 @@ trap cleanup EXIT
 adb shell getprop ro.build.version.sdk | tee "$out/api-level.txt"
 adb shell getprop ro.product.cpu.abi | tee "$out/abi.txt"
 grep -q x86_64 "$out/abi.txt"
-adb shell input keyevent 82
-timeout 150s python3 scripts/android_ci_readiness.py "$out"
+# The emulator action already sends MENU. Never inject a second key during boot.
+timeout 420s python3 scripts/android_ci_readiness.py "$out"
 adb logcat -d -v threadtime > "$out/preinstall-logcat.txt"
 adb logcat -c
 adb install "$apk" | tee "$out/install.txt"

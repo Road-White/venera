@@ -1,4 +1,5 @@
 """Observe the disposable API 35 Pixel launcher before adding APK install load."""
+import os
 import pathlib
 import re
 import secrets
@@ -8,7 +9,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from local_delete_android_e2e import require_disposable
-from novel_android_e2e import PACKAGE, adb, find_bounds
+from novel_android_e2e import PACKAGE, adb
 
 LAUNCHER = "com.google.android.apps.nexuslauncher"
 
@@ -29,7 +30,10 @@ def interactive(xml):
     return False
 
 
-def launcher_wait(xml):
+REBOOT = object()
+
+
+def launcher_dialog(xml):
     nodes = list(ET.fromstring(xml).iter("node"))
     if any(n.get("package") != "android" for n in nodes):
         return None
@@ -43,7 +47,7 @@ def launcher_wait(xml):
             or button.get("clickable") != "true" or button.get("visible-to-user") == "false"
             or not re.fullmatch(r"\[\d+,\d+\]\[\d+,\d+\]", button.get("bounds", ""))):
         return None
-    return find_bounds(button)
+    return True
 
 
 def current_focus(path):
@@ -53,7 +57,7 @@ def current_focus(path):
     return lines[0] if len(lines) == 1 else ""
 
 
-def sample(out, attempt, allow_wait=False):
+def sample(out, attempt, allow_reboot=False):
     # Never reuse a previous dump if uiautomator fails during boot.
     remote = f"/data/local/tmp/venera-boot-{secrets.token_hex(8)}.xml"
     adb("shell", "uiautomator", "dump", remote, timeout=12)
@@ -63,47 +67,83 @@ def sample(out, attempt, allow_wait=False):
     focus = current_focus(path.with_suffix(".txt"))
     if interactive(xml):
         return f" {LAUNCHER}/" in focus
-    if not allow_wait or not re.fullmatch(
+    if not allow_reboot or not re.fullmatch(
             r"mCurrentFocus=Window\{[0-9a-f]+ u0 Application Not Responding: "
             + re.escape(LAUNCHER) + r"\}", focus):
         return False
-    point = launcher_wait(xml)
-    if point is None:
+    if not launcher_dialog(xml):
         return False
     log = adb("logcat", "-d", "-v", "threadtime", timeout=10)
     path.with_suffix(".log").write_bytes(log)
     window = focus.split("=", 1)[1].encode()
-    if b"CoreBackPreview: " + window + b":" not in log or PACKAGE.encode() in log:
+    event = (b" E ActivityManager: ANR in " + LAUNCHER.encode() + b" ("
+             + LAUNCHER.encode() + b"/.NexusLauncherActivity)")
+    reason = (b" E ActivityManager: Reason: Input dispatching timed out "
+              b"(Application does not have a focused window).")
+    start = log.rfind(event + b"\n")
+    cause = log.find(reason + b"\n", start)
+    marker = log.find(b" D CoreBackPreview: " + window + b":", cause)
+    if start < 0 or cause < 0 or marker < 0 or PACKAGE.encode() in log:
         return False
-    packages = adb("shell", "pm", "list", "packages", "--user", "0", timeout=8).splitlines()
-    if b"package:android" not in packages or b"package:" + LAUNCHER.encode() not in packages:
-        return False
-    if b"package:" + PACKAGE.encode() in packages:
-        return False
+    check_device()
+    require_uninstalled()
     if current_focus(path.with_suffix(".recheck.txt")) != focus:
         return False
-    return point
+    return REBOOT
+
+
+def check_device():
+    if os.environ.get("ANDROID_SERIAL") != "emulator-5554":
+        raise AssertionError("Unexpected CI serial")
+    require_disposable()
+
+
+def require_uninstalled():
+    packages = adb("shell", "pm", "list", "packages", "--user", "0", timeout=8).splitlines()
+    if b"package:android" not in packages or b"package:" + LAUNCHER.encode() not in packages:
+        raise AssertionError("Incomplete package list")
+    if b"package:" + PACKAGE.encode() in packages:
+        raise AssertionError("Venera already installed")
+
+
+def reboot_once(out):
+    # Never retry an ambiguous reboot. Require a transport cycle and a fresh boot.
+    adb("reboot", timeout=10)
+    adb("wait-for-disconnect", timeout=20)
+    adb("wait-for-device", timeout=60)
+    check_device()
+    for _ in range(30):
+        if adb("shell", "getprop", "sys.boot_completed", timeout=5).strip() == b"1":
+            check_device()
+            require_uninstalled()
+            (out / "after-reboot.log").write_bytes(adb("logcat", "-d", "-v", "threadtime", timeout=10))
+            return
+        time.sleep(3)
+    raise AssertionError("AVD reboot did not complete")
 
 
 def wait_ready(out):
-    require_disposable()
+    check_device()
     deadline = time.monotonic() + 120
     consecutive = 0
     attempt = 0
-    waited = False
+    rebooted = False
     while time.monotonic() < deadline:
         attempt += 1
         try:
-            ready = sample(out, attempt, allow_wait=not waited)
+            ready = sample(out, attempt, allow_reboot=not rebooted)
         except (ET.ParseError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             print(f"Boot sample {attempt}: {error}", flush=True)
             ready = False
-        if isinstance(ready, tuple):
-            # Outside the retry handler: an uncertain tap must never be repeated.
-            waited = True
-            print(f"Boot sample {attempt}: verified launcher ANR, tapping Wait once", flush=True)
-            adb("shell", "input", "tap", *ready, timeout=5)
-            ready = False
+        if ready is REBOOT:
+            if rebooted or time.monotonic() >= deadline:
+                raise AssertionError("No further AVD recovery allowed")
+            rebooted = True
+            print(f"Boot sample {attempt}: confirmed Launcher ANR, rebooting CI AVD once", flush=True)
+            reboot_once(out)
+            deadline = time.monotonic() + 120
+            consecutive = 0
+            continue
         consecutive = consecutive + 1 if ready else 0
         print(f"Boot sample {attempt}: {consecutive}/3 interactive launcher observations", flush=True)
         if consecutive == 3 and time.monotonic() < deadline:

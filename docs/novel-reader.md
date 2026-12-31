@@ -93,6 +93,10 @@ enters a public credential-free HTTPS URL and explicitly requests the bounded
 configuration file (JSON MIME or text/plain for GitHub raw), sees the source
 names/hosts, then confirms replacement. Invalid or cancelled imports preserve
 previous configuration; importing does not fetch any book.
+If system DNS supplies only synthetic benchmark-range addresses for
+`raw.githubusercontent.com`, configuration import retries that fixed hostname
+through Cloudflare DNS over HTTPS and still requires public IPv4 and normal
+TLS validation. The DNS retry includes only the hostname.
 
 Inspired by the source/search/chapter/content separation of [Legado](https://github.com/gedoor/legado),
 this is a deliberately typed, non-executable provider with limited online access.

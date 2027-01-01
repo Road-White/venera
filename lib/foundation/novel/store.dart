@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -83,6 +84,9 @@ class NovelBook {
 class NovelStore {
   NovelStore(this.directory);
   final Directory directory;
+  // Serialize same-ID imports across stores using this app-managed path in
+  // the current isolate. This does not lock other processes or external edits.
+  static final _importTails = <String, Future<void>>{};
   static const maxBytes = 5 * 1024 * 1024;
   static final _validId = RegExp(r'^[0-9a-f]{64}$');
 
@@ -114,6 +118,20 @@ class NovelStore {
   Future<NovelBook> importBook(String title, List<int> bytes) async {
     final text = decodeNovel(bytes);
     final id = sha256.convert(utf8.encode(text)).toString();
+    final key = _file(id, 'json').absolute.path;
+    final previous = _importTails[key] ?? Future<void>.value();
+    final done = Completer<void>();
+    _importTails[key] = done.future;
+    await previous;
+    try {
+      return await _importDecoded(title, text, id);
+    } finally {
+      done.complete();
+      if (identical(_importTails[key], done.future)) _importTails.remove(key);
+    }
+  }
+
+  Future<NovelBook> _importDecoded(String title, String text, String id) async {
     await directory.create(recursive: true);
     final metadata = _file(id, 'json');
     final metadataType =

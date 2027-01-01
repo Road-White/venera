@@ -68,6 +68,37 @@ void main() {
     expect(await Directory(body.path).exists(), isTrue);
   });
 
+  test('same-ID concurrent imports share first metadata in one isolate', () async {
+    final newBytes = utf8.encode('Another unique synthetic novel');
+    final results = await Future.wait([
+      store.importBook('First title', newBytes),
+      NovelStore(dir).importBook('Second title', newBytes),
+    ]);
+    expect(results.first.id, results.last.id);
+    expect(results.map((book) => book.title), ['First title', 'First title']);
+    expect((await NovelStore(dir).listBooks()).length, 2);
+    expect((await store.readPages(results.last)).join(),
+      'Another unique synthetic novel');
+  });
+
+  test('rejects symlink and preserves target even when dangling', () async {
+    final before = await metadata.readAsBytes();
+    final outside = File('${dir.path}/guard-original.txt');
+    await outside.writeAsString('Separate synthetic file');
+    await body.delete();
+    final link = Link(body.path);
+    await link.create(outside.path);
+    await expectLater(store.importBook('Repeat', bytes), throwsFormatException);
+    expect(await outside.readAsString(), 'Separate synthetic file');
+    expect(await metadata.readAsBytes(), before);
+    await outside.delete();
+    await expectLater(store.importBook('Repeat', bytes), throwsFormatException);
+    expect(await outside.exists(), isFalse);
+    expect(await FileSystemEntity.type(link.path, followLinks: false),
+      FileSystemEntityType.link);
+    expect(await metadata.readAsBytes(), before);
+  }, skip: !(Platform.isLinux || Platform.isMacOS));
+
   test('failed restoration is retryable and does not rewrite metadata', () async {
     final before = await metadata.readAsBytes();
     await body.delete();

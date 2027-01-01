@@ -124,7 +124,12 @@ void main() {
       await _settleFiles(tester);
       await tester.tap(find.text('Novels'));
       await _settleFiles(tester);
-      await tester.tap(find.bySemanticsLabel('Favorites').hitTestable().last);
+      expect(find.text('Novel home'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Bookshelf').hitTestable());
+      await _settleFiles(tester);
+      final favorites = find.widgetWithText(ChoiceChip, 'Favorites');
+      expect(favorites.hitTestable(), findsOneWidget);
+      await tester.tap(favorites);
       await _settleFiles(tester);
       expect(find.text('Local novel shelf: scan incomplete'), findsOneWidget);
       expect(find.text('Online novel shelf: scan incomplete'), findsNothing);
@@ -132,7 +137,9 @@ void main() {
       expect(find.text('Kept online'), findsOneWidget);
       expect(find.text('Unread local'), findsNothing);
       expect(find.text('Unread online'), findsNothing);
-      await tester.tap(find.bySemanticsLabel('Reading progress').hitTestable().last);
+      final progress = find.widgetWithText(ChoiceChip, 'Reading progress');
+      expect(progress.hitTestable(), findsOneWidget);
+      await tester.tap(progress);
       await _settleFiles(tester);
       expect(find.text('Kept local'), findsOneWidget);
       expect(find.text('Kept online'), findsOneWidget);

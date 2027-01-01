@@ -1,3 +1,5 @@
 # Venera original chapter source example
 
 Original fictional text and JSON test data authored for this repository, not fetched from a third-party novel. Supplied under the repository GPL-3.0 license. After this example is merged to master, the raw URL `https://raw.githubusercontent.com/Road-White/venera/refs/heads/master/examples/novel-source/index.json` can be imported into Novel sources, then browsed after explicit permission. One catalog, one TOC, two separate chapters; no actual remote service requests in tests. The reviewed date must be updated after review when expired. This example is intentionally not a complete novel catalog.
+
+The `switch-*.json` and `switch-*.txt` fixtures are additional original, synthetic test records supplied under the same GPL-3.0 license. Two sources declare the same fictional work identity and a third intentionally has identical title and author but a different identity. Android integration tests request only these pinned repository files after explicit confirmation, to verify independent records and source switching without accessing third-party books.

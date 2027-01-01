@@ -203,16 +203,14 @@ class _MainPageState extends State<MainPage> {
           key: const ValueKey('novel-bookshelf'),
           builder: (context, setShelfState) => Column(
             children: [
-            Material(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  children: [
-                    for (final view in NovelShelfView.values)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ChoiceChip(
+              Material(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final view in NovelShelfView.values)
+                        ChoiceChip(
                           label: Text(switch (view) {
                             NovelShelfView.library => label('All books', '全部'),
                             NovelShelfView.favorites => label('Favorites', '收藏'),
@@ -226,18 +224,17 @@ class _MainPageState extends State<MainPage> {
                             }
                           },
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-            Expanded(
-              child: NovelLibraryPage(
-                key: ValueKey('novel-shelf-${_shelfView.name}'),
-                store: _novelStore,
-                view: _shelfView,
+              Expanded(
+                child: NovelLibraryPage(
+                  key: ValueKey('novel-shelf-${_shelfView.name}'),
+                  store: _novelStore,
+                  view: _shelfView,
+                ),
               ),
-            ),
             ],
           ),
         );

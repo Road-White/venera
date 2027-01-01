@@ -72,34 +72,53 @@ void main() {
 
   testWidgets('details disclose unknown metadata and require consent to load TOC',
     (tester) async {
-      final directory = await Directory.systemTemp.createTemp('detail-widget');
-      addTearDown(() => directory.delete(recursive: true));
+      // Widget tests run in fake async; do not await platform filesystem work
+      // inside that zone before the widget is even mounted.
+      final directory = Directory.systemTemp.createTempSync('detail-widget');
+      addTearDown(() => directory.deleteSync(recursive: true));
       final a = source('a');
       final novel = OnlineNovel('1','星河','甲',a.catalogUrl.resolve('toc.json'));
-      var requests = 0;
-      final client = OnlineNovelClient(a,fetch: (_) async {
-        requests++;
+      final requests = <Uri>[];
+      final client = OnlineNovelClient(a,fetch: (url) async {
+        requests.add(url);
         return encode({'schemaVersion':1,'chapters':[
           {'id':'c1','title':'First chapter','textUrl':'chapter.txt'}]});
       });
       await tester.pumpWidget(MaterialApp(home: NovelDetailPage(
         result: NovelSearchResult.chapter(a,novel),store: NovelStore(directory),client:client)));
-      expect(requests,0);
+      expect(requests, isEmpty);
       expect(find.text('Unknown status · a'),findsOneWidget);
+      expect(find.text('No description provided'), findsWidgets);
+      expect(find.text('No tags provided'), findsOneWidget);
+      expect(find.text('Latest chapter not provided'), findsOneWidget);
       await tester.ensureVisible(find.text('Table of contents'));
       await tester.tap(find.text('Table of contents'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Load chapters'));
       await tester.tap(find.text('Load chapters'));
-      await tester.pumpAndSettle();
+      // The in-progress indicator deliberately animates behind the dialog;
+      // pump only its transition instead of waiting for every frame to settle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Access online source?'), findsOneWidget);
+      expect(find.textContaining(novel.chaptersUrl.toString()), findsOneWidget);
+      expect(requests, isEmpty);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
-      expect(requests,0);
+      expect(requests, isEmpty);
       await tester.tap(find.text('Load chapters'));
-      await tester.pumpAndSettle();
+      // The in-progress indicator deliberately animates behind the dialog;
+      // pump only its transition instead of waiting for every frame to settle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('Access online source?'), findsOneWidget);
+      expect(find.textContaining(novel.chaptersUrl.toString()), findsOneWidget);
+      expect(requests, isEmpty);
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
-      expect(requests,1);
+      expect(requests, [novel.chaptersUrl]);
       expect(find.text('First chapter'),findsOneWidget);
+      expect(directory.listSync(), isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
     });
 }

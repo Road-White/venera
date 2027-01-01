@@ -269,6 +269,8 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
       return;
     }
     final terms = input.trim();
+    // Make room for the consent dialog and results on narrow mobile screens.
+    FocusScope.of(context).unfocus();
     final generation = ++_generation;
     setState(() { _busy = true; _error = null; });
     bool current() => mounted && generation == _generation;

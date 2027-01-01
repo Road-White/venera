@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "books": [
+    {
+      "id": "ci_primary",
+      "title": "CI Switch Work",
+      "author": "Venera CI Fixture",
+      "chaptersUrl": "switch-toc.json",
+      "description": "Original synthetic navigation fixture for software tests.",
+      "tags": [
+        "PrimaryKey"
+      ],
+      "latestChapter": "CI Switch Two",
+      "status": "completed",
+      "canonicalWorkId": "venera-ci:switch-story"
+    }
+  ],
+  "recommendations": [
+    "ci_primary"
+  ],
+  "rankings": [
+    "ci_primary"
+  ],
+  "updates": [
+    "ci_primary"
+  ]
+}

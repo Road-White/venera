@@ -90,7 +90,9 @@ void main() {
       await settle(tester);
       expect(find.text('Fixture kept'), findsNothing);
       expect(find.text('Fixture unread'), findsOneWidget);
-      await tester.tap(find.text('Favorites').hitTestable().last);
+      final favorites = find.widgetWithText(ChoiceChip, 'Favorites');
+      expect(favorites.hitTestable(), findsOneWidget);
+      await tester.tap(favorites);
       await settle(tester);
       expect(find.text('Novel favorites'), findsOneWidget);
       expect(find.text('Fixture unread'), findsNothing);
@@ -110,9 +112,9 @@ void main() {
       await tester.pageBack();
       await settle(tester);
       expect(find.text('Novel favorites'), findsOneWidget);
-      await tester.tap(
-        find.text('Reading progress').hitTestable().last,
-      );
+      final progress = find.widgetWithText(ChoiceChip, 'Reading progress');
+      expect(progress.hitTestable(), findsOneWidget);
+      await tester.tap(progress);
       await settle(tester);
       expect(find.text('Novel reading progress'), findsOneWidget);
       expect(find.text('Fixture kept'), findsOneWidget);

@@ -95,7 +95,7 @@ void main() {
           () => store.remove(selected, today: today),
           createDirectory: (_) =>
               throw const FileSystemException('Synthetic write failure'),
-        ), throwsA(isA<FileSystemException>));
+        ), throwsA(isA<FileSystemException>()));
       expect(await store.file.readAsBytes(), before);
       expect(await store.remove(selected, today: today), isTrue);
     });

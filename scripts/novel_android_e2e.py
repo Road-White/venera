@@ -239,6 +239,118 @@ def run_online_test(out, ref):
     )
 
 
+def run_integrated_novel_test(out, ref):
+    """Use only original synthetic content from the exact candidate commit."""
+    # Import a distinct batch while preserving the old online fixture.
+    if not re.fullmatch(r"[0-9a-f]{40}", ref):
+        raise AssertionError("Expected pinned Git commit for integration fixtures")
+    raw = f"https://raw.githubusercontent.com/Road-White/venera/{ref}/examples/novel-source/"
+    reviewed = str(datetime.date.today() - datetime.timedelta(days=1))
+    sources = []
+    for suffix, name in (("primary", "CI Primary"), ("alternate", "CI Alternate"),
+                         ("unmatched", "CI Unmatched")):
+        sources.append({
+            "key": "ci_switch_" + suffix, "name": name, "version": "1.0.0",
+            "catalogUrl": raw + "switch-" + suffix + ".json",
+            "format": "chapter-json", "rightsUrl": raw + "README.md",
+            "status": "active", "checkMode": "manual", "lastReviewed": reviewed,
+        })
+    fixture = out / "venera_ci_switch.json"
+    fixture.write_text(json.dumps({"schemaVersion": 1, "sources": sources}), encoding="utf-8")
+    adb("push", str(fixture), "/sdcard/Download/" + fixture.name)
+    # Existing chapter journey ends in its reader; force a real cold navigation.
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    tap_label(out, "new-01-novels", "Novels")
+    tap_label(out, "new-02-sources", "Source management")
+    tap_label(out, "new-03-import", "Import source JSON")
+    select_download(out, "new-04-picker", fixture.name)
+    tap_label(out, "new-05-add-batch", "Add new sources")
+    wait_label(out, "new-06-added", "CI Primary")
+    tap_label(out, "new-07-home", "Home")
+    wait_label(out, "new-08-home", "Novel home")
+    tap_label(out, "new-09-search", "Search online novels")
+    wait_label(out, "new-10-search-page", "Search novels")
+    adb("shell", "input", "text", "PrimaryKey")
+    tap_label(out, "new-11-submit", "Search")
+    wait_label(out, "new-12-consent", "Access online sources?")
+    tap_label(out, "new-13-continue", "Continue once")
+    # The exact tag occurs only in the primary edition; never guess among same-title items.
+    wait_label(out, "new-14-primary-result", "CI Switch Work", timeout=75)
+    wait_label(out, "new-15-source-marker", "Completed · CI Primary")
+    shot(out, "novel-search-primary")
+    tap_label(out, "new-16-open-detail", "CI Switch Work")
+    wait_label(out, "new-17-detail", "Book details")
+    tap_label(out, "new-18-add", "Add to bookshelf")
+    wait_label(out, "new-19-added", "Added to bookshelf")
+    tap_label(out, "new-20-contents", "Table of contents")
+    tap_label(out, "new-21-load-toc", "Load chapters")
+    tap_label(out, "new-22-toc-consent", "Continue")
+    wait_label(out, "new-23-chapter", "CI Switch One")
+    shot(out, "novel-book-detail")
+    tap_label(out, "new-24-start-reading", "Start reading")
+    tap_label(out, "new-25-text-consent", "Continue")
+    wait_label(out, "new-26-body", "Original synthetic first chapter for integration testing.")
+    wait_label(out, "new-27-primary", "CI Primary")
+    tap_label(out, "new-28-next-chapter", "Next chapter")
+    tap_label(out, "new-29-next-consent", "Continue")
+    wait_label(out, "new-30-second-body", "Original synthetic second chapter for integration testing.")
+    # Same title and author are deliberately insufficient to identify another work.
+    tap_label(out, "new-31-choose-unmatched", "Choose source")
+    tap_label(out, "new-32-unmatched", "CI Unmatched")
+    tap_label(out, "new-33-check-unmatched", "Continue")
+    wait_label(out, "new-34-refused", "No verified matching work in that source.")
+    wait_label(out, "new-35-primary-unchanged", "CI Primary")
+    wait_label(out, "new-36-primary-body-unchanged", "Original synthetic second chapter for integration testing.")
+    tap_label(out, "new-37-choose-alternate", "Choose source")
+    tap_label(out, "new-38-alternate", "CI Alternate")
+    tap_label(out, "new-39-catalog-consent", "Continue")
+    tap_label(out, "new-40-alternate-toc-consent", "Continue")
+    tap_label(out, "new-41-alternate-text-consent", "Continue")
+    wait_label(out, "new-42-alternate", "CI Alternate")
+    wait_label(out, "new-43-alternate-matched-chapter", "Original synthetic second chapter for integration testing.")
+    shot(out, "novel-matched-source-switch")
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    tap_label(out, "new-44-relaunch", "Novels")
+    tap_label(out, "new-45-bookshelf", "Bookshelf")
+    wait_label(out, "new-46-primary-saved", "CI Primary")
+    wait_label(out, "new-47-alternate-saved", "CI Alternate")
+    tap_label(out, "new-48-reopen-alternate", "CI Alternate")
+    tap_label(out, "new-49-alternate-resume-consent", "Continue")
+    wait_label(out, "new-50-alternate-resume", "Continue at page 1")
+    tap_label(out, "new-51-chapter-two", "CI Switch Two")
+    tap_label(out, "new-52-resume-text-consent", "Continue")
+    wait_label(out, "new-53-alternate-resumed-body", "Original synthetic second chapter for integration testing.")
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    tap_label(out, "new-54-novels", "Novels")
+    tap_label(out, "new-55-sources", "Source management")
+    tap_label(out, "new-56-delete-primary", "Remove source: CI Primary")
+    wait_label(out, "new-57-confirm-delete", "Remove source?")
+    tap_label(out, "new-58-delete", "Remove source")
+    wait_label(out, "new-59-deleted", "Source removed. Saved books kept.")
+    tap_label(out, "new-60-return-bookshelf", "Bookshelf")
+    wait_label(out, "new-61-missing-source", "Source unavailable; record kept")
+    wait_label(out, "new-62-saved-book-title", "CI Switch Work")
+    wait_label(out, "new-63-alternate-kept", "CI Alternate")
+    # Two independent shelf records must survive (do not collapse equal titles).
+    tree = dump(out, "new-64-shelf-after-removal")
+    records = [node for node in tree.iter("node")
+               if find_label(node, ["CI Switch Work"]) is node]
+    if len(records) != 2:
+        raise AssertionError("Expected two independent same-work records after deletion")
+    shot(out, "novel-source-removed-shelf-kept")
+    tap_label(out, "new-65-home", "Home")
+    tap_label(out, "new-66-search", "Search online novels")
+    wait_label(out, "new-67-history", "Recent searches")
+    wait_label(out, "new-68-history-key", "PrimaryKey")
+    (out / "integrated-novel-result.txt").write_text(
+        "PASS: synthetic HTTPS home search, detail, shelf, TOC, reading, refused mismatched source, "
+        "matched source switch, cold alternate chapter restoration and source removal preserving books; persistent search history.\n"
+    )
+
+
 def verify_app_log(data):
     text = data.decode("utf-8", errors="replace")
     if f"ANR in {PACKAGE}" in text:
@@ -344,6 +456,7 @@ def run(out):
     online_ref = os.environ.get('VENERA_ONLINE_FIXTURE_REF')
     if online_ref:
         run_online_test(out, online_ref)
+        run_integrated_novel_test(out, online_ref)
     else:
         (out / 'online-result.txt').write_text('NOT RUN: no authorized pinned fixture ref provided\\n')
     log = adb("logcat", "-d", "-v", "threadtime", timeout=60)

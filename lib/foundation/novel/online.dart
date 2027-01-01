@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:venera/foundation/novel/catalog.dart';
+import 'package:venera/foundation/novel/book_metadata.dart';
 import 'package:venera/foundation/novel/opds_preview.dart';
 import 'package:venera/foundation/novel/store.dart';
 
@@ -21,7 +22,10 @@ Future<List<int>> fetchNovelCatalog(String address, {required bool consent,
 }
 
 class OnlineNovel {
-  const OnlineNovel(this.id, this.title, this.author, this.chaptersUrl);
+  const OnlineNovel(this.id, this.title, this.author, this.chaptersUrl,
+    {this.metadata = const NovelBookMetadata()});
+  final NovelBookMetadata metadata;
+  String? get canonicalWorkId => metadata.canonicalWorkId;
   final String id;
   final String title;
   final String author;
@@ -74,11 +78,12 @@ String _uniqueId(Map<String, dynamic> data, Set<String> seen) {
 List<OnlineNovel> decodeOnlineBooks(List<int> bytes, Uri base) {
   final seen = <String>{};
   return List<OnlineNovel>.unmodifiable(_records(bytes, 'books', 200).map((entry) {
-    if (entry is! Map<String, dynamic> || entry.length != 4) {
+    if (entry is! Map<String, dynamic> || entry.keys.any((key) => !const {'id', 'title', 'author', 'chaptersUrl', ...NovelBookMetadata.fields}.contains(key))) {
       throw const FormatException('Invalid online book');
     }
     return OnlineNovel(_uniqueId(entry, seen), _field(entry, 'title', 300),
-      _field(entry, 'author', 200), _link(base, _field(entry, 'chaptersUrl', 2048)));
+      _field(entry, 'author', 200), _link(base, _field(entry, 'chaptersUrl', 2048)),
+      metadata: NovelBookMetadata.decode(entry, base));
   }));
 }
 

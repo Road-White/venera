@@ -56,3 +56,16 @@ python3 scripts/comic_reader_android_e2e.py android-test-output/comic-reader
 [run 53111042096 job 164469598479](https://github.com/Road-White/venera/actions/runs/53111042096/job/164469598479) 严格识别一次真实 Launcher ANR 后重启 AVD，三次新桌面就绪、APK 前台30s均 PASS。新生产语义实际出现独立 enabled/clickable Button Local folder options（bounds[649,296][744,391]），点击后实际 Create Folder 菜单项、New Folder 对话框均出现。随后旧测试试图匹配 Folder Name hint，但真实 EditText 文本/描述为空。Artifact 18390387967 SHA f4c2f775de0edc9b0069d5418dc94420fb8bb9db243d765751989a2d83534973、CRC通过。尚未开始导入/阅读。
 
 只根据实际 XML 调整测试定位：精确 New Folder title、Create/Import from file/Dismiss Venera 控件，唯一同dialog父节点 enabled/focusable/clickable 非password空 EditText；tap后验focused才输入仅本轮生成名称、确认真实输入值才Create。真实 XML fixture comic_ci_new_folder.xml，负向错dialog/错包/非空/重复/焦点及危险属性 fail closed。无生产 UI 或 gate 修改。本机完整132/132、Python E2E25/25（comic11）、readiness10/10。
+
+## 第四轮实证：真实收藏夹创建/CBZ导入，尚未通过图像渲染
+
+[run 53113499320 job 164477329852](https://github.com/Road-White/venera/actions/runs/53113499320/job/164477329852) 真实 Launcher ANR 一次既有安全恢复（三次新桌面就绪）、APK前台30秒通过。真实UI新建 FavoriteCI386f63885882、选择该夹、系统 picker 选中 ComicCI386f63885882.cbz；Local 1册、点中同名测试书。Artifact 18391916508（SHA87370f4e03071eb709798beb27a269addbfd6c99011cd995bb16ec0903a2a1d8，ZIP CRC通过）。实际CBZ hash 09bdd0218b2da0031e0e69604369d0c3272474bf2e4db565d541065cfa9a7110 与测试推送记录一致，内部CRC和三页彩色验证全通过。实际Reader截图底部1/3、中央spinner，首次Android全屏说明遮挡；UI XML只有系统 Viewing full screen / To exit… / Got it，截图中心9点均RGB127灰，不是要求的红页，故图像验收失败。不能声称图像读取/解码成功或已证实图像故障。
+
+另外真实App log暴露独立Reader回调异常：08:50:53.968
+`type 'Null' is not a subtype of type 'String'`，
+`LocalFavoritesManager.markAsRead (favorites.dart:1233)` → `onRead` → Reader init异步回调。
+默认 `followUpdatesFolder=null` 传给 String existsFolder；真实本机临时SQLite回归原版2/4过、null和int两例TypeError，修复只增加合法String与现存folder检查，修后4/4。真实public onRead、有效跟更folder标记、同ID不同源/其他夹/设置值不变均覆盖。未吞其他错误，不声称它是spinner根因。
+
+下一轮CI只允许在fresh专用AVD、实际Android唯一精确immersive三项资源ID/文本、可见同名唯一window与焦点、同窗系统日志、同Reader PID及即时重查证成立时点击一次Got it；保留前后XML/截图/窗口/日志，随后必须同PID真实Venera焦点并通过完整原页码+像素验证。实际旧XML已回放；window dump格式因旧artifact未保存当时dump，仅有合成正/负向模拟+真实日志，现场证据不足会安全失败。不改全局设置、不重复确认。额外只读核对fresh ROOT唯一测试册的3个原PNG及原copy cover bytes，正常release sandbox拒绝则记录NOT RUN（不放宽UI门槛）。
+
+本机完整Flutter136/136、mark-read变更分析无问题、Python E2E31/31（comic17）、readiness10/10，真实新head AVD待验证。

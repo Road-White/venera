@@ -325,16 +325,183 @@ def select_fixture(out, filename):
     tap(target)
 
 
-def check_page(out, step, number):
+def immersive_button(tree):
+    nodes = list(tree.iter("node"))
+    if not nodes or any(n.get("package") != "android" for n in nodes):
+        return None
+    expected = {
+        "android:id/immersive_cling_title": "Viewing full screen",
+        "android:id/immersive_cling_description": "To exit, swipe down from the top of your screen",
+        "android:id/ok": "Got it",
+    }
+    labelled = [n for n in nodes if labels(n) or n.get("clickable") == "true"]
+    if len(labelled) != 3 or {n.get("resource-id"): n.get("text") for n in labelled} != expected:
+        return None
+    button = next(n for n in labelled if n.get("resource-id") == "android:id/ok")
+    parents = {child: parent for parent in tree.iter() for child in parent}
+    if (any(not eligible(n, {"android"}) or parents.get(n) is not parents.get(button)
+            for n in labelled)
+            or button.get("class") != "android.widget.Button"
+            or button.get("clickable") != "true"):
+        return None
+    return button
+
+
+APP_FOCUS = (r"mCurrentFocus=Window\{[0-9a-f]+ u0 "
+             + re.escape(PACKAGE) + r"/(?:\.MainActivity|"
+             + re.escape(PACKAGE) + r"\.MainActivity)\}")
+
+
+def focus_line(window_dump):
+    lines = [line.strip() for line in window_dump.splitlines() if "mCurrentFocus=" in line]
+    return lines[0] if len(lines) == 1 else ""
+
+
+def immersive_context(window_dump, log):
+    """Require one live Android confirmation window corroborated by its log."""
+    focus = focus_line(window_dump)
+    prefix = re.compile(r"^\s*Window #\d+ Window\{([0-9a-f]+) u0 (.+?)\}:\s*$", re.M)
+    windows = list(prefix.finditer(window_dump))
+    candidates = [(i, m) for i, m in enumerate(windows)
+                  if m.group(2) == "ImmersiveModeConfirmation"]
+    if len(candidates) != 1:
+        return None
+    index, match = candidates[0]
+    token = "Window{" + match.group(1) + " u0 ImmersiveModeConfirmation}"
+    block = window_dump[match.end(): windows[index+1].start() if index+1 < len(windows) else len(window_dump)]
+    # The system education overlay may be non-focusable. In that case exact
+    # Venera activity focus is required in addition to the visible live window.
+    if focus != "mCurrentFocus=" + token and not re.fullmatch(APP_FOCUS, focus):
+        return None
+    if ("mHasSurface=true" not in block
+            or not ("isOnScreen=true" in block or "isVisible=true" in block)):
+        return None
+    if " D CoreBackPreview: " + token + ":" not in log:
+        return None
+    return token, focus
+
+
+def verify_comic_log(data):
+    verify_app_log(data)
+    text = data.decode("utf-8", errors="replace")
+    # The existing global gate recognizes fatal/ANR and Unhandled Exception.
+    # Catch the actual logged Reader callback regression too.
+    if (re.search(r"type .+ is not a subtype of type 'String'", text)
+            and "LocalFavoritesManager.markAsRead" in text):
+        raise AssertionError("Reader follow-up favorite callback type error")
+
+
+def app_pid():
+    pid = adb("shell", "pidof", PACKAGE).strip()
+    require(re.fullmatch(rb"[0-9]+", pid) is not None, "Expected a unique Venera PID")
+    return pid
+
+
+def acknowledge_immersive(out, tree, pid, ack):
+    require(not ack["attempted"], "No second immersive prompt acknowledgement")
+    require_disposable()
+    require(app_pid() == pid, "Reader PID changed before immersive confirmation")
+    first = immersive_button(tree)
+    require(first is not None, "Unrecognized system overlay")
+    (out / "immersive-before.xml").write_bytes(ET.tostring(tree))
+    windows = adb("shell", "dumpsys", "window", timeout=10).decode()
+    log = adb("logcat", "-d", "-v", "threadtime", timeout=60)
+    (out / "immersive-window-before.txt").write_text(windows)
+    (out / "immersive-log-before.txt").write_bytes(log)
+    verify_comic_log(log)
+    context = immersive_context(windows, log.decode("utf-8", errors="replace"))
+    require(context is not None, "Unverified ImmersiveModeConfirmation window or focus")
+    screen(out, "immersive-before")
+    # Recheck exact UI, window, focus and PID immediately before the one tap.
+    second = immersive_button(dump(out, "immersive-recheck"))
+    recheck = adb("shell", "dumpsys", "window", timeout=10).decode()
+    (out / "immersive-window-recheck.txt").write_text(recheck)
+    require(second is not None and bounds(second) == bounds(first)
+            and immersive_context(recheck, log.decode("utf-8", errors="replace")) == context
+            and app_pid() == pid, "Immersive confirmation changed before tap")
+    ack["attempted"] = True
+    tap(second)
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        after = dump(out, "immersive-after")
+        windows_after = adb("shell", "dumpsys", "window", timeout=10).decode()
+        (out / "immersive-window-after.txt").write_text(windows_after)
+        require(app_pid() == pid, "Reader PID changed after immersive acknowledgement")
+        if (immersive_button(after) is None and re.fullmatch(APP_FOCUS, focus_line(windows_after))
+                and any(n.get("package") == PACKAGE for n in after.iter("node"))):
+            screen(out, "immersive-after")
+            return
+        time.sleep(1)
+    raise AssertionError("Immersive confirmation did not return to the same reader")
+
+
+def check_page(out, step, number, pid, ack):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
-        node = wait_node(out, step, [f"{number}/3"], timeout=4, optional=True)
+        require(app_pid() == pid, "Reader PID changed during page verification")
+        try:
+            tree = dump(out, step)
+        except (subprocess.SubprocessError, ET.ParseError):
+            time.sleep(1)
+            continue
+        if immersive_button(tree) is not None:
+            require(number == 1 and not ack["attempted"],
+                    "Unexpected repeated or late immersive prompt")
+            # A failed acknowledgement cannot be retried as a normal page poll.
+            acknowledge_immersive(out, tree, pid, ack)
+            deadline = time.monotonic() + 45
+            continue
+        node = choose(tree, {f"{number}/3"}, {PACKAGE})
         if node is not None:
             parsed = screen(out, step)
             if center_matches(parsed, COLORS[number-1]):
                 return parsed[:2]
         time.sleep(1)
     raise AssertionError(f"Reader {step}: page number and real colored image do not agree")
+
+
+def wait_single_import(out):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        try:
+            home = choose(dump(out, "import-count"), {"Local"}, {PACKAGE})
+            if home is not None and home.get("content-desc") == "Local\n1":
+                return
+        except (subprocess.SubprocessError, ET.ParseError):
+            pass
+        time.sleep(1)
+    raise AssertionError("Fresh library did not register exactly the synthetic import")
+
+
+def sandbox_denied(error):
+    return isinstance(error, subprocess.CalledProcessError) and b"Permission denied" in (error.output or b"")
+
+
+def verify_imported_bytes(out, title, archive):
+    """Read only the fresh AVD's sole synthetic imported comic directory."""
+    require(re.fullmatch(r"ComicCI[0-9a-f]{12}", title) is not None,
+            "Unexpected generated local comic name")
+    evidence = out / "imported-bytes.txt"
+    try:
+        require(children(ROOT) == {".nomedia", title},
+                "Library directory does not identify the sole synthetic import")
+        parent = ROOT + "/" + title
+        expected_names = {"cover.png", "1.png", "2.png", "3.png"}
+        require(children(parent) == expected_names, "Imported page file set differs")
+        with zipfile.ZipFile(archive) as source:
+            rows = []
+            for name in sorted(expected_names):
+                path = parent + "/" + name
+                adb("shell", "test", "!", "-L", path)
+                actual = adb("exec-out", "cat", path)
+                expected = source.read(name)
+                require(actual == expected, f"Imported image bytes differ: {name}")
+                rows.append(f"{name} {hashlib.sha256(actual).hexdigest()}")
+        evidence.write_text("PASS: original CBZ pages and cover copied exactly\n" + "\n".join(rows) + "\n")
+    except subprocess.CalledProcessError as error:
+        if not sandbox_denied(error):
+            raise
+        evidence.write_text("NOT RUN: normal release sandbox denied read; UI proof remains mandatory\n")
 
 
 def open_library(out, step, title):
@@ -389,12 +556,16 @@ def run(out):
     action(out, "import-select", "Select")
     select_fixture(out, filename)
     wait_node(out, "import-finished", ["Import"])
+    wait_single_import(out)
+    verify_imported_bytes(out, title, archive)
+    reader_pid = app_pid()
+    ack = {"attempted": False}
     open_library(out, "open-import", title)
-    w,h = check_page(out, "reader-page-one", 1)
+    w,h = check_page(out, "reader-page-one", 1, reader_pid, ack)
     # Fresh app defaults to left-to-right gallery with tap-to-turn. Prove the
     # first actual image and page before sending the edge tap.
     adb("shell", "input", "tap", str(85*w//100), str(h//2))
-    check_page(out, "reader-page-two", 2)
+    check_page(out, "reader-page-two", 2, reader_pid, ack)
     # History write debounce is 1s. Wait before the actual app force-stop.
     time.sleep(3)
     before = adb("shell", "pidof", PACKAGE).strip()
@@ -417,7 +588,7 @@ def run(out):
     screen(out, "favorite-persisted")
     action(out, "restart-home", "Home")
     open_library(out, "restart-local", title)
-    check_page(out, "reader-resumed-page-two", 2)
+    check_page(out, "reader-resumed-page-two", 2, after, ack)
 
 
 if __name__ == "__main__":
@@ -431,7 +602,7 @@ if __name__ == "__main__":
         run(evidence)
         log = adb("logcat", "-d", "-v", "threadtime", timeout=60)
         (evidence / "comic-logcat.txt").write_bytes(log)
-        verify_app_log(log)
+        verify_comic_log(log)
         (evidence / "comic-result.txt").write_text(
             "PASS: actual CBZ import, rendered colored pages 1 and 2, user-created favorite folder, "
             "force-stop/relaunch with different PID, favorite and page 2 restored.\n"

@@ -57,6 +57,9 @@ class _App {
 
   GlobalKey<NavigatorState>? mainNavigatorKey;
 
+  /// MainPage supplies a mode-aware gate for external comic deep links.
+  Future<bool> Function()? requestComicWorkspace;
+
   BuildContext get rootContext => rootNavigatorKey.currentContext!;
 
   final Appdata data = appdata;

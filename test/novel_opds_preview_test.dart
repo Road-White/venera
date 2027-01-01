@@ -163,6 +163,97 @@ void main() {
       throwsFormatException);
   });
 
+  test('legacy reading transport rejects synthetic DNS after successful index resolution', () async {
+    final index = Uri.parse('https://raw.githubusercontent.com/Road-White/venera-novel-configs/main/index.json');
+    final urls = [
+      index, index.resolve('books.json'), index.resolve('toc.json'),
+      index.resolve('chapter1.txt'),
+    ];
+    final lookupHosts = <String>[];
+    var retries = 0;
+    Future<List<InternetAddress>> lookup(String host) async {
+      lookupHosts.add(host);
+      return [InternetAddress('198.18.0.1'), InternetAddress('198.19.255.254')];
+    }
+    Future<List<InternetAddress>> fallback() async {
+      retries++;
+      return [InternetAddress('185.199.108.133')];
+    }
+    // This is the actual shared connection-factory DNS gate. Before the
+    // reading opt-in, only configuration import passed true.
+    final address = await resolveNovelResourceAddresses(urls.first,
+      allowGitHubRawDnsFallback: true,
+      lookup: lookup, resolveGitHubRaw: fallback);
+    expect(address.single.address, '185.199.108.133');
+    for (final url in urls.skip(1)) {
+      await expectLater(resolveNovelResourceAddresses(url,
+        allowGitHubRawDnsFallback: false,
+        lookup: lookup, resolveGitHubRaw: fallback), throwsA(isA<SocketException>()));
+    }
+    expect(retries, 1);
+    expect(lookupHosts, List.filled(4, 'raw.githubusercontent.com'));
+  });
+
+  test('authorized chapter-json DNS retry handles each request independently', () async {
+    final root = Uri.parse('https://raw.githubusercontent.com/Road-White/fixture/main/');
+    var retries = 0;
+    for (final path in ['books.json', 'toc.json', 'chapter1.txt']) {
+      final resolved = await resolveNovelResourceAddresses(root.resolve(path),
+        allowGitHubRawDnsFallback: true,
+        lookup: (host) async {
+          expect(host, 'raw.githubusercontent.com');
+          return [InternetAddress('198.19.0.1')];
+        },
+        resolveGitHubRaw: () async {
+          retries++;
+          return [InternetAddress('185.199.108.133')];
+        });
+      expect(resolved.single.address, '185.199.108.133');
+    }
+    expect(retries, 3);
+  });
+
+  test('DNS retry remains fail closed and cannot extend to other hosts', () async {
+    final github = Uri.parse('https://raw.githubusercontent.com/book');
+    final other = Uri.parse('https://raw.githubusercontent.com.example.org/book');
+    var retries = 0;
+    Future<List<InternetAddress>> fallback() async {
+      retries++;
+      return [InternetAddress('185.199.108.133')];
+    }
+    for (final entry in [
+      (other, ['198.18.0.1']),
+      (github, <String>[]),
+      (github, ['198.18.0.1', '185.199.108.133']),
+      (github, ['10.1.2.3']),
+      (github, ['::1']),
+    ]) {
+      await expectLater(resolveNovelResourceAddresses(entry.$1,
+        allowGitHubRawDnsFallback: true,
+        lookup: (_) async => entry.$2.map(InternetAddress.new).toList(),
+        resolveGitHubRaw: fallback), throwsA(isA<SocketException>()));
+    }
+    final public = await resolveNovelResourceAddresses(github,
+      allowGitHubRawDnsFallback: true,
+      lookup: (_) async => [InternetAddress('185.199.108.133')],
+      resolveGitHubRaw: fallback);
+    expect(public.single.address, '185.199.108.133');
+    expect(retries, 0);
+    for (final values in [<String>[], ['198.18.0.1'],
+      ['185.199.108.133', '127.0.0.1'], ['::1']]) {
+      await expectLater(resolveNovelResourceAddresses(github,
+        allowGitHubRawDnsFallback: true,
+        lookup: (_) async => [InternetAddress('198.18.0.1')],
+        resolveGitHubRaw: () async => values.map(InternetAddress.new).toList()),
+        throwsA(isA<SocketException>()));
+    }
+    await expectLater(resolveNovelResourceAddresses(github,
+      allowGitHubRawDnsFallback: true,
+      lookup: (_) async => throw const SocketException('synthetic DNS failure'),
+      resolveGitHubRaw: fallback), throwsA(isA<SocketException>()));
+    expect(retries, 0);
+  });
+
   test('public-address gate rejects special-use IPv4 and all IPv6', () {
     for (final value in [
       '0.0.0.1', '10.0.0.1', '100.64.0.1', '127.0.0.1',

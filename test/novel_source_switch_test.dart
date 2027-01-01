@@ -89,8 +89,17 @@ void main() {
         loadSources: () async => [original, alternate, source('disabled', 'disabled.example.org', status: 'disabled')],
         createClient: (_) => other,
       )));
+      // The consent modal overlays the intentionally indeterminate busy bar
+      // in OnlineChaptersPage. Advance the modal transition, not every active
+      // animation; waiting for global idle here can never complete.
+      Future<void> showConsent() async {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('Access online source?'), findsOneWidget);
+        expect(find.text('Continue').hitTestable(), findsOneWidget);
+      }
       await tester.tap(find.text('First chapter'));
-      await tester.pumpAndSettle();
+      await showConsent();
       await tester.tap(find.text('Continue'));
       await tester.pumpAndSettle();
       expect(find.text('Original synthetic chapter'), findsOneWidget);
@@ -100,7 +109,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.textContaining('disabled.example.org'), findsNothing);
         await tester.tap(find.textContaining('alternate.example.org'));
-        await tester.pumpAndSettle();
+        await showConsent();
       }
       await choose();
       await tester.tap(find.text('Cancel'));
@@ -120,10 +129,16 @@ void main() {
 
       fail = false;
       await choose();
-      for (var i = 0; i < 3; i++) {
-        await tester.tap(find.text('Continue'));
-        await tester.pumpAndSettle();
-      }
+      // Catalog and TOC each require their own authorization. The target
+      // chapter prompt is shown after a new route's entry animation.
+      await tester.tap(find.text('Continue'));
+      await showConsent();
+      expect(requests, ['/books.json', '/books.json']);
+      await tester.tap(find.text('Continue'));
+      await showConsent();
+      expect(requests, ['/books.json', '/books.json', '/toc.json']);
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
       expect(find.text('Alternate synthetic chapter'), findsOneWidget);
       expect(requests, ['/books.json', '/books.json', '/toc.json', '/chapter.txt']);
       expect(shelf.records.length, 2);

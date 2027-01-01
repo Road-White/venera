@@ -32,6 +32,9 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
   OnlineShelfStore get _shelf => OnlineShelfStore(widget.store.directory);
   String _query = '';
   bool _busy = true;
+  bool _grid = false;
+  bool _sortByTitle = false;
+  List<NovelSourceDescriptor>? _sources;
   List<NovelScanIssue> _localIssues = [];
   List<NovelScanIssue> _onlineIssues = [];
   int _reloadGeneration = 0;
@@ -64,8 +67,12 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
     setState(() => _busy = true);
     final local = await _scan(widget.store.scanBooks);
     final online = await _scan(_shelf.scanEntries);
+    List<NovelSourceDescriptor>? sources;
+    try { sources = await NovelCatalogStore(widget.store.directory).load(); }
+    catch (_) { /* Keep shelf records visible when source configuration fails. */ }
     if (!mounted || generation != _reloadGeneration) return;
     setState(() {
+      _sources = sources;
       _books = local.records;
       _online = online.records;
       _localIssues = local.issues;
@@ -235,6 +242,55 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
     } finally { await _reload(); }
   }
 
+  String _sourceStatus(BuildContext context, OnlineShelfEntry entry) {
+    final sources = _sources;
+    if (sources == null) return _label(context, 'Source status unknown', '书源状态未知');
+    try { return entry.resolveSource(sources).name; }
+    catch (_) { return _label(context, 'Source unavailable; record kept', '书源不可用，记录已保留'); }
+  }
+
+  Widget _gridCard({
+    required String title, required String subtitle, required bool online,
+    required bool favorite, required VoidCallback onOpen,
+    required VoidCallback onFavorite, required String favoriteLabel,
+  }) => Card(
+    clipBehavior: Clip.antiAlias,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: InkWell(
+          onTap: _busy ? null : onOpen,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                NovelCover(online: online),
+                const SizedBox(height: 8),
+                Text(title, maxLines: 2, overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall,
+                  textAlign: TextAlign.center),
+                const SizedBox(height: 4),
+                Flexible(child: Text(subtitle, maxLines: 3, overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall)),
+              ],
+            ),
+          ),
+        )),
+        Align(alignment: AlignmentDirectional.centerEnd, child: IconButton(
+          tooltip: favoriteLabel, onPressed: _busy ? null : onFavorite,
+          icon: Icon(favorite ? Icons.star : Icons.star_border),
+        )),
+      ],
+    ),
+  );
+
+  String _onlineSubtitle(BuildContext context, OnlineShelfEntry entry) {
+    final progress = entry.chapterId == null ? '' :
+      ' · ${_label(context, "Page", "页")} ${entry.page + 1}';
+    return '${entry.book.author}$progress\n${_sourceStatus(context, entry)}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final online = _online.where((b) =>
@@ -242,13 +298,23 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
         NovelShelfView.library => true,
         NovelShelfView.favorites => b.favorite,
         NovelShelfView.progress => b.chapterId != null,
-      }) && '${b.book.title} ${b.book.author}'.toLowerCase().contains(_query.toLowerCase()));
+      }) && '${b.book.title} ${b.book.author}'.toLowerCase().contains(_query.toLowerCase())).toList();
     final books = _books.where((b) =>
       (switch (widget.view) {
         NovelShelfView.library => true,
         NovelShelfView.favorites => b.favorite,
         NovelShelfView.progress => b.page > 0,
-      }) && b.title.toLowerCase().contains(_query.toLowerCase()));
+      }) && b.title.toLowerCase().contains(_query.toLowerCase())).toList();
+    if (_sortByTitle) {
+      online.sort((a, b) {
+        final title = a.book.title.toLowerCase().compareTo(b.book.title.toLowerCase());
+        return title != 0 ? title : a.id.compareTo(b.id);
+      });
+      books.sort((a, b) {
+        final title = a.title.toLowerCase().compareTo(b.title.toLowerCase());
+        return title != 0 ? title : a.id.compareTo(b.id);
+      });
+    }
     final title = switch (widget.view) {
       NovelShelfView.library => _label(context, 'Novel library', '小说书架'),
       NovelShelfView.favorites => _label(context, 'Novel favorites', '小说收藏'),
@@ -291,6 +357,25 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
               onChanged: (value) => setState(() => _query = value),
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(children: [
+              Expanded(child: Text(_label(context, '${online.length + books.length} books',
+                '${online.length + books.length} 本书'))),
+              IconButton(
+                tooltip: _sortByTitle ? _label(context, 'Sort favorites first', '收藏优先') :
+                  _label(context, 'Sort by title', '按书名排序'),
+                onPressed: () => setState(() => _sortByTitle = !_sortByTitle),
+                icon: Icon(_sortByTitle ? Icons.sort_by_alpha : Icons.sort),
+              ),
+              IconButton(
+                tooltip: _grid ? _label(context, 'List view', '列表显示') :
+                  _label(context, 'Grid view', '网格显示'),
+                onPressed: () => setState(() => _grid = !_grid),
+                icon: Icon(_grid ? Icons.view_list : Icons.grid_view),
+              ),
+            ]),
+          ),
           if (_busy) const LinearProgressIndicator(),
            Expanded(
             child: ListView(
@@ -318,17 +403,39 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
                     child: Text(empty),
                   ),
                 if (online.isNotEmpty) ListTile(title: Text(_label(context, 'Online novels', '在线小说'))),
-                for (final entry in online)
+                if (_grid && online.isNotEmpty)
+                  GridView.extent(maxCrossAxisExtent: 200, mainAxisExtent: 240 + (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(0, 80).toDouble() * 8,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
+                    children: [
+                      for (final entry in online) _gridCard(title: entry.book.title,
+                        subtitle: _onlineSubtitle(context, entry), online: true,
+                        favorite: entry.favorite, onOpen: () => _openOnline(entry),
+                        onFavorite: () => _toggleOnline(entry),
+                        favoriteLabel: _label(context, 'Toggle online favorite', '切换在线收藏')),
+                    ]),
+                if (!_grid) for (final entry in online)
                   ListTile(leading: const NovelCover(online: true),
                     title: Text(entry.book.title),
-                    subtitle: Text(entry.chapterId == null ? entry.book.author : '${entry.book.author} · ${_label(context, "Page", "页")} ${entry.page + 1}'),
+                    subtitle: Text(_onlineSubtitle(context, entry)),
                     onTap: _busy ? null : () => _openOnline(entry),
                     trailing: IconButton(tooltip: _label(context, 'Toggle online favorite', '切换在线收藏'),
                       onPressed: _busy ? null : () => _toggleOnline(entry),
                       icon: Icon(entry.favorite ? Icons.star : Icons.star_border))),
                 if (online.isNotEmpty && books.isNotEmpty)
                   ListTile(title: Text(_label(context, 'Local novels', '本地小说'))),
-                for (final book in books)
+                if (_grid && books.isNotEmpty)
+                  GridView.extent(maxCrossAxisExtent: 200, mainAxisExtent: 240 + (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(0, 80).toDouble() * 8,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
+                    children: [
+                      for (final book in books) _gridCard(title: book.title, online: false,
+                        subtitle: '${_label(context, "Page", "页")} ${book.page + 1}',
+                        favorite: book.favorite, onOpen: () => _open(book),
+                        onFavorite: () => _toggle(book),
+                        favoriteLabel: _label(context, 'Toggle favorite', '切换收藏')),
+                    ]),
+                if (!_grid) for (final book in books)
                   ListTile(
                     leading: const NovelCover(),
                     title: Text(book.title),

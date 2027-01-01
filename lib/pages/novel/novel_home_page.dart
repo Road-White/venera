@@ -10,8 +10,8 @@ import 'package:venera/pages/novel/novel_widgets.dart';
 String _label(BuildContext context, String en, String zh) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
-Future<bool> _stillPresent(NovelStore store, NovelSourceDescriptor source) async {
-  final sources = await NovelCatalogStore(store.directory).load();
+Future<bool> _stillPresent(NovelCatalogStore catalog, NovelSourceDescriptor source) async {
+  final sources = await catalog.load();
   // Do not reuse consent after a source's descriptor has changed or been removed.
   return sources.any((candidate) =>
     candidate.canAccess() && candidate.key == source.key &&
@@ -51,9 +51,10 @@ List<NovelSearchResult> _results(NovelSourceBooks group) => [
     NovelSearchResult.opds(group.source, publication),
 ];
 
-Future<void> _open(BuildContext context, NovelStore store, NovelSearchResult result) async {
+Future<void> _open(BuildContext context, NovelStore store,
+    NovelCatalogStore catalog, NovelSearchResult result) async {
   try {
-    if (!await _stillPresent(store, result.source)) {
+    if (!await _stillPresent(catalog, result.source)) {
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(_label(context, 'Source changed or removed. Refresh first.', '书源已变更或移除，请先刷新。'))));
       return;
@@ -67,15 +68,18 @@ Future<void> _open(BuildContext context, NovelStore store, NovelSearchResult res
 
 class NovelHomePage extends StatefulWidget {
   const NovelHomePage({super.key, required this.store,
-    this.service = const NovelDiscoveryService()});
+    this.service = const NovelDiscoveryService(), this.catalog, this.history});
   final NovelStore store;
   final NovelDiscoveryService service;
+  final NovelCatalogStore? catalog;
+  final NovelSearchHistory? history;
 
   @override
   State<NovelHomePage> createState() => _NovelHomePageState();
 }
 
 class _NovelHomePageState extends State<NovelHomePage> {
+  NovelCatalogStore get _catalog => widget.catalog ?? NovelCatalogStore(widget.store.directory);
   List<NovelSourceBooks>? _groups;
   bool _busy = false;
   String? _error;
@@ -87,7 +91,7 @@ class _NovelHomePageState extends State<NovelHomePage> {
     setState(() { _busy = true; _error = null; });
     bool current() => mounted && generation == _generation;
     try {
-      final sources = (await NovelCatalogStore(widget.store.directory).load())
+      final sources = (await _catalog.load())
           .where(supportsNovelDiscovery).toList();
       if (!current()) return;
       if (sources.isEmpty) {
@@ -96,7 +100,7 @@ class _NovelHomePageState extends State<NovelHomePage> {
       }
       if (!await _confirm(context, sources, null) || !current()) return;
       final result = await widget.service.load(sources, consent: true,
-        isCurrent: current, stillPresent: (source) => _stillPresent(widget.store, source));
+        isCurrent: current, stillPresent: (source) => _stillPresent(_catalog, source));
       if (current()) setState(() => _groups = result);
     } catch (_) {
       if (current()) setState(() => _error = _label(context,
@@ -117,7 +121,8 @@ class _NovelHomePageState extends State<NovelHomePage> {
     body: ListView(padding: const EdgeInsets.all(12), children: [
       InkWell(
         onTap: _busy ? null : () => Navigator.of(context).push<void>(MaterialPageRoute(
-          builder: (_) => NovelSearchPage(store: widget.store, service: widget.service))),
+          builder: (_) => NovelSearchPage(store: widget.store, service: widget.service,
+            catalog: _catalog, history: widget.history))),
         borderRadius: BorderRadius.circular(12),
         child: InputDecorator(
           decoration: novelSearchDecoration(context,
@@ -155,7 +160,7 @@ class _NovelHomePageState extends State<NovelHomePage> {
                 '当前书目格式未提供每日推荐、榜单和更新栏目。')),
               if (_results(group).isEmpty) Text(_label(context, 'No books returned', '未返回书籍')),
               for (final result in _results(group).take(10))
-                NovelResultCard(result: result, onTap: () => _open(context, widget.store, result)),
+                NovelResultCard(result: result, onTap: () => _open(context, widget.store, _catalog, result)),
               if (_results(group).length > 10 || group.truncated)
                 Text(_label(context, 'Limited preview. Use search for more.', '仅预览部分书籍，可进入搜索。')),
             ],
@@ -167,9 +172,11 @@ class _NovelHomePageState extends State<NovelHomePage> {
 
 class NovelSearchPage extends StatefulWidget {
   const NovelSearchPage({super.key, required this.store,
-    this.service = const NovelDiscoveryService()});
+    this.service = const NovelDiscoveryService(), this.catalog, this.history});
   final NovelStore store;
   final NovelDiscoveryService service;
+  final NovelCatalogStore? catalog;
+  final NovelSearchHistory? history;
 
   @override
   State<NovelSearchPage> createState() => _NovelSearchPageState();
@@ -177,8 +184,9 @@ class NovelSearchPage extends StatefulWidget {
 
 class _NovelSearchPageState extends State<NovelSearchPage> {
   final _query = TextEditingController();
-  late final _history = NovelSearchHistory(widget.store.directory);
+  late final _history = widget.history ?? NovelSearchHistory(widget.store.directory);
   List<String> _terms = [];
+  NovelCatalogStore get _catalog => widget.catalog ?? NovelCatalogStore(widget.store.directory);
   List<NovelSourceBooks>? _groups;
   String _submitted = '';
   String? _error;
@@ -249,7 +257,7 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
     setState(() { _busy = true; _error = null; });
     bool current() => mounted && generation == _generation;
     try {
-      final sources = (await NovelCatalogStore(widget.store.directory).load())
+      final sources = (await _catalog.load())
           .where(supportsNovelDiscovery).toList();
       if (!current()) return;
       if (sources.isEmpty) {
@@ -262,7 +270,7 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
       if (!current()) return;
       setState(() { _submitted = terms; _groups = null; });
       final groups = await widget.service.load(sources, consent: true, query: terms,
-        isCurrent: current, stillPresent: (source) => _stillPresent(widget.store, source));
+        isCurrent: current, stillPresent: (source) => _stillPresent(_catalog, source));
       if (current()) setState(() => _groups = groups);
     } catch (_) {
       if (current()) setState(() => _error = _label(context, 'Search failed. Please retry.', '搜索失败，请重试。'));
@@ -333,7 +341,7 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
                 '部分书源仅返回有限书目元数据。')),
             if (results.isEmpty) Text(_label(context, 'No matching novels', '未找到匹配小说')),
             for (final result in results)
-              NovelResultCard(result: result, onTap: () => _open(context, widget.store, result)),
+              NovelResultCard(result: result, onTap: () => _open(context, widget.store, _catalog, result)),
           ],
         ])),
       ]),

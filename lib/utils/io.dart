@@ -380,6 +380,20 @@ Future<void> saveFile(
 
 final class _IOOverrides extends IOOverrides {
   @override
+  Future<FileSystemEntityType> fseGetType(String path, bool followLinks) async {
+    if (path.startsWith("android://")) {
+      return super.fseGetType(path, followLinks);
+    }
+    if (path.contains('\u0000')) {
+      throw ArgumentError("Invalid native filesystem path");
+    }
+    // Dart 3.11.1's default IOOverrides.fseGetType encodes with utf8.encode,
+    // unlike FileSystemEntity.type's normal NUL-terminated native request.
+    // Match that native encoding without changing the active IO zone or SAF.
+    return super.fseGetType('$path\u0000', followLinks);
+  }
+
+  @override
   Directory createDirectory(String path) {
     if (App.isAndroid) {
       var dir = AndroidDirectory.fromPathSync(path);

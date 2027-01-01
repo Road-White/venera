@@ -370,6 +370,7 @@ class NaviPaneState extends State<NaviPane>
               child: _SingleBottomNaviWidget(
                 enabled: currentPage == index,
                 entry: widget.paneItems[index],
+                showLabel: widget.compactModeHeader,
                 onTap: () {
                   updatePage(index);
                 },
@@ -511,6 +512,7 @@ class _SingleBottomNaviWidget extends StatefulWidget {
     required this.enabled,
     required this.entry,
     required this.onTap,
+    required this.showLabel,
     super.key,
   });
 
@@ -519,6 +521,7 @@ class _SingleBottomNaviWidget extends StatefulWidget {
   final PaneItemEntry entry;
 
   final VoidCallback onTap;
+  final bool showLabel;
 
   @override
   State<_SingleBottomNaviWidget> createState() =>
@@ -589,7 +592,7 @@ class _SingleBottomNaviWidgetState extends State<_SingleBottomNaviWidget>
     final icon = Icon(
       widget.enabled ? widget.entry.activeIcon : widget.entry.icon,
     );
-    return Center(
+    final indicator = Center(
       child: Container(
         width: 64,
         height: 28,
@@ -611,6 +614,25 @@ class _SingleBottomNaviWidgetState extends State<_SingleBottomNaviWidget>
           ),
         ),
       ),
+    );
+    if (!widget.showLabel) return indicator;
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        indicator,
+        const SizedBox(height: 2),
+        ExcludeSemantics(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              widget.entry.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

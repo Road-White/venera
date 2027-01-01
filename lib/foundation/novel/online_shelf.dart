@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:venera/foundation/novel/catalog.dart';
+import 'package:venera/foundation/novel/book_metadata.dart';
 import 'package:venera/foundation/novel/metadata_scan.dart';
 import 'package:venera/foundation/novel/online.dart';
 import 'package:venera/foundation/novel/opds_preview.dart';
@@ -34,13 +35,14 @@ class OnlineShelfEntry {
     'sourceKey': sourceKey, 'origin': origin.toString(), 'bookId': book.id,
     'title': book.title, 'author': book.author, 'chaptersUrl': book.chaptersUrl.toString(),
     'chapterId': chapterId, 'page': page, 'favorite': favorite,
+    ...book.metadata.toJson(),
   };
 
   factory OnlineShelfEntry.fromJson(Map<String, dynamic> data) {
     final key = data['sourceKey'], id = data['bookId'], chapter = data['chapterId'];
     final title = data['title'], author = data['author'];
     final page = data['page'], favorite = data['favorite'];
-    if (data.length != 9 || key is! String || !_sourceKey.hasMatch(key) ||
+    if (data.keys.any((key) => !const {'sourceKey', 'origin', 'bookId', 'title', 'author', 'chaptersUrl', 'chapterId', 'page', 'favorite', ...NovelBookMetadata.fields}.contains(key)) || !data.containsKey('chapterId') || key is! String || !_sourceKey.hasMatch(key) ||
         id is! String || !_bookId.hasMatch(id) ||
         (chapter != null && (chapter is! String || !_bookId.hasMatch(chapter))) ||
         title is! String || title.trim().isEmpty || title.length > 300 ||
@@ -54,7 +56,8 @@ class OnlineShelfEntry {
     final chapters = sameOriginTextUrl(origin, data['chaptersUrl'] as String);
     if (chapters == null) throw const FormatException('Invalid saved chapter URL');
     return OnlineShelfEntry(sourceKey: key, origin: origin,
-      book: OnlineNovel(id, title, author, chapters),
+      book: OnlineNovel(id, title, author, chapters,
+        metadata: NovelBookMetadata.decode(data, origin)),
       chapterId: chapter as String?, page: page, favorite: favorite);
   }
 

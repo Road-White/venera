@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "chapters": [
+    {
+      "id": "switch-one",
+      "title": "CI Switch One",
+      "textUrl": "switch-one.txt"
+    },
+    {
+      "id": "switch-two",
+      "title": "CI Switch Two",
+      "textUrl": "switch-two.txt"
+    }
+  ]
+}

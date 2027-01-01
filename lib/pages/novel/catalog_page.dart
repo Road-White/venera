@@ -29,6 +29,8 @@ class NovelCatalogPage extends StatefulWidget {
 class _NovelCatalogPageState extends State<NovelCatalogPage> {
   var _sources = <NovelSourceDescriptor>[];
   bool _busy = true;
+  bool _confirmingRemoval = false;
+  bool _removalFailed = false;
   String? _error;
   String? _actionError;
   String _urlDraft = '';
@@ -44,7 +46,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
       final sources = await widget.store.load();
       if (mounted) setState(() { _sources = sources; _error = null; });
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() { _sources = []; _error = error.toString(); });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -99,7 +101,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
   }
 
   Future<void> _import() async {
-    setState(() { _busy = true; _actionError = null; });
+    setState(() { _busy = true; _actionError = null; _removalFailed = false; });
     try {
       final selected = await selectFile(ext: ['json', 'JSON']);
       if (selected == null) return;
@@ -137,7 +139,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
       ),
     );
     if (!mounted || value == null || value.isEmpty) return;
-    setState(() { _busy = true; _actionError = null; _urlDraft = value; });
+    setState(() { _busy = true; _actionError = null; _removalFailed = false; _urlDraft = value; });
     try {
       final bytes = await fetchNovelCatalog(value, consent: true,
         fetch: widget.urlLoader);
@@ -145,6 +147,49 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
     } catch (error) {
       if (mounted) setState(() => _actionError = '$error');
     } finally {
+      await _load();
+    }
+  }
+
+  Future<void> _remove(NovelSourceDescriptor source) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _confirmingRemoval = true;
+      _actionError = null;
+      _removalFailed = false;
+    });
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(_label(context, 'Remove source?', '删除书源？')),
+          content: SingleChildScrollView(child: Text(_label(context,
+            'Remove only ${source.name} (${source.key})? Books, favorites, and reading progress are kept. Online reading from this source is unavailable until its matching configuration is imported again.',
+            '仅删除 ${source.name}（${source.key}）？书架、收藏和阅读进度均保留。重新导入匹配书源前，无法在线阅读该来源。'))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(_label(context, 'Cancel', '取消'))),
+            TextButton(onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(_label(context, 'Remove source', '删除书源'))),
+          ],
+        ),
+      );
+      if (!mounted || confirmed != true) return;
+      setState(() => _confirmingRemoval = false);
+      final removed = await widget.store.remove(source);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(removed
+          ? _label(context, 'Source removed. Saved books kept.', '书源已删除，已保存书籍保留。')
+          : _label(context, 'Source was already removed.', '该书源已经删除。')),
+      ));
+    } catch (error) {
+      if (mounted) setState(() {
+        _removalFailed = true;
+        _actionError = error.toString();
+      });
+    } finally {
+      if (mounted) setState(() => _confirmingRemoval = false);
       await _load();
     }
   }
@@ -229,14 +274,16 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
         Text(_label(context,
           'Importing descriptors does not connect to any source. Reviewed sources can be browsed online after confirmation.',
           '导入配置不会连接任何来源。已复核的来源可以在确认后在线浏览。')),
-        if (_busy) const LinearProgressIndicator(),
+        if (_busy && !_confirmingRemoval) const LinearProgressIndicator(),
         if (_error != null) Text(_error!),
         if (_actionError != null) Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Card(color: Theme.of(context).colorScheme.errorContainer,
             child: ListTile(
               leading: const Icon(Icons.error_outline),
-              title: Text(_label(context, 'Source import failed', '书源导入失败')),
+              title: Text(_removalFailed
+                ? _label(context, 'Source removal failed', '书源删除失败')
+                : _label(context, 'Source import failed', '书源导入失败')),
               subtitle: Text(_actionError!),
               trailing: IconButton(tooltip: _label(context, 'Dismiss error', '关闭错误'),
                 onPressed: () => setState(() => _actionError = null),
@@ -258,6 +305,11 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
                   Row(children: [
                     const Icon(Icons.menu_book_outlined), const SizedBox(width: 8),
                     Expanded(child: Text(source.name, style: Theme.of(context).textTheme.titleMedium)),
+                    IconButton(
+                      tooltip: _label(context, 'Remove source: ${source.name}', '删除书源：${source.name}'),
+                      onPressed: _busy || _error != null ? null : () => _remove(source),
+                      icon: const Icon(Icons.delete_outline),
+                    ),
                   ]),
                   Text('${source.key} · ${source.format} · v${source.version}'),
                   Text(source.status == 'disabled'

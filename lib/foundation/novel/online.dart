@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:venera/foundation/novel/catalog.dart';
 import 'package:venera/foundation/novel/opds_preview.dart';
 import 'package:venera/foundation/novel/store.dart';
@@ -92,14 +93,21 @@ List<OnlineChapter> decodeOnlineChapters(List<int> bytes, Uri base) {
   }));
 }
 
+typedef ChapterResourceFetch = Future<List<int>> Function(Uri url,
+    String mimeType, int maxBytes, {required bool allowPlainJson,
+    required bool allowGitHubRawDnsFallback});
+
 /// This deliberately does not implement arbitrary site scraping, scripting,
 /// credential forwarding, or acquisition/paywall bypass. Each request is
 /// explicit, bounded and confined to the reviewed source's origin.
 class OnlineNovelClient {
-  const OnlineNovelClient(this.source, {this.fetch, this.today});
+  const OnlineNovelClient(this.source, {this.fetch, this.today,
+    this.resourceFetch = fetchNovelResource});
   final NovelSourceDescriptor source;
   final OpdsFetch? fetch;
   final DateTime? today;
+  @visibleForTesting
+  final ChapterResourceFetch resourceFetch;
 
   Uri _checked(Uri target, bool consent) {
     if (!consent) throw const FormatException('Explicit source consent required');
@@ -115,9 +123,11 @@ class OnlineNovelClient {
   Future<List<int>> _load(Uri target, bool consent, bool text) {
     final url = _checked(target, consent);
     final loader = fetch;
-    return loader != null ? loader(url) : fetchNovelResource(url,
+    // Only this consented chapter-json path opts into the exact-host retry.
+    return loader != null ? loader(url) : resourceFetch(url,
       text ? 'text/plain' : 'application/json',
-      text ? maxOnlineChapter : maxOnlineMetadata, allowPlainJson: !text);
+      text ? maxOnlineChapter : maxOnlineMetadata, allowPlainJson: !text,
+      allowGitHubRawDnsFallback: true);
   }
 
   Future<List<OnlineNovel>> books({required bool consent}) async =>

@@ -263,10 +263,11 @@ Future<NovelBook> importOpdsText(NovelSourceDescriptor source, OpdsPublication p
 
 // Shared bounded transport; callers must acquire consent and validate source/links.
 Future<List<int>> fetchNovelResource(Uri url, String mimeType, int maxBytes,
-    {bool allowPlainJson = false}) async {
+    {bool allowPlainJson = false, bool allowGitHubRawDnsFallback = false}) async {
   validateNovelUrl(url.toString());
   return _fetchValidatedResource(url, mimeType, maxBytes,
-      allowPlainJson: allowPlainJson);
+      allowPlainJson: allowPlainJson,
+      allowGitHubRawDnsFallback: allowGitHubRawDnsFallback);
 }
 
 Future<List<int>> downloadNovelCatalog(Uri url) {
@@ -317,6 +318,29 @@ bool _isBenchmarkAddress(InternetAddress address) {
       (bytes[1] == 18 || bytes[1] == 19);
 }
 
+/// Resolve and validate every candidate before connecting to any address.
+@visibleForTesting
+Future<List<InternetAddress>> resolveNovelResourceAddresses(Uri url, {
+  required bool allowGitHubRawDnsFallback,
+  required Future<List<InternetAddress>> Function(String) lookup,
+  required Future<List<InternetAddress>> Function() resolveGitHubRaw,
+}) async {
+  final literal = InternetAddress.tryParse(url.host);
+  var addresses = literal == null ? await lookup(url.host) : [literal];
+  // Some network proxies return synthetic addresses in the benchmark range.
+  // Only explicitly authorized GitHub Raw requests can retry its fixed name.
+  if (allowGitHubRawDnsFallback &&
+      url.host == _githubRawHost &&
+      addresses.isNotEmpty &&
+      addresses.every(_isBenchmarkAddress)) {
+    addresses = await resolveGitHubRaw();
+  }
+  if (addresses.isEmpty || addresses.any((a) => !isPublicPreviewAddress(a))) {
+    throw const SocketException('Catalog must resolve to public IPv4 addresses');
+  }
+  return addresses;
+}
+
 // Only called with a validated resource URL or the fixed DNS endpoint.
 Future<List<int>> _fetchValidatedResource(Uri url, String mimeType, int maxBytes,
     {bool allowPlainJson = false, bool allowGitHubRawDnsFallback = false}) async {
@@ -330,22 +354,12 @@ Future<List<int>> _fetchValidatedResource(Uri url, String mimeType, int maxBytes
     if (proxyHost != null || proxyPort != null || uri.origin != url.origin) {
       throw const SocketException('Unexpected catalog connection target');
     }
-    final literal = InternetAddress.tryParse(url.host);
-    var addresses = literal == null
-        ? await InternetAddress.lookup(url.host, type: InternetAddressType.IPv4)
-            .timeout(_timeout)
-        : [literal];
-    // Some network proxies return synthetic addresses in the benchmark range.
-    // Only a user-requested GitHub Raw configuration import can retry DNS.
-    if (allowGitHubRawDnsFallback &&
-        url.host == _githubRawHost &&
-        addresses.isNotEmpty &&
-        addresses.every(_isBenchmarkAddress)) {
-      addresses = await _resolveGitHubRaw();
-    }
-    if (addresses.isEmpty || addresses.any((a) => !isPublicPreviewAddress(a))) {
-      throw const SocketException('Catalog must resolve to public IPv4 addresses');
-    }
+    final addresses = await resolveNovelResourceAddresses(url,
+      allowGitHubRawDnsFallback: allowGitHubRawDnsFallback,
+      lookup: (host) => InternetAddress.lookup(host,
+        type: InternetAddressType.IPv4).timeout(_timeout),
+      resolveGitHubRaw: _resolveGitHubRaw,
+    );
     // A custom HttpClient connection factory must supply the TLS socket
     // itself. Connect the checked IP without resolving the name again, then
     // use the original hostname for SNI and normal certificate validation.

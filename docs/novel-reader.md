@@ -96,7 +96,12 @@ previous configuration; importing does not fetch any book.
 If system DNS supplies only synthetic benchmark-range addresses for
 `raw.githubusercontent.com`, configuration import retries that fixed hostname
 through Cloudflare DNS over HTTPS and still requires public IPv4 and normal
-TLS validation. The DNS retry includes only the hostname.
+TLS validation. After explicit consent and active-source/same-origin validation,
+chapter-json catalog, table of contents and individual chapter requests can use
+the same narrowly scoped retry. Other hosts do not get this retry; mixed
+benchmark/public or empty results and invalid fallback addresses remain
+rejected. OPDS requests are unchanged.
+The DNS retry includes only the hostname, not the path or book details.
 
 Inspired by the source/search/chapter/content separation of [Legado](https://github.com/gedoor/legado),
 this is a deliberately typed, non-executable provider with limited online access.

@@ -404,7 +404,10 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
                   ),
                 if (online.isNotEmpty) ListTile(title: Text(_label(context, 'Online novels', '在线小说'))),
                 if (_grid && online.isNotEmpty)
-                  GridView.extent(maxCrossAxisExtent: 200, mainAxisExtent: 240 + (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(0, 80).toDouble() * 8,
+                  GridView(gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 200,
+                      mainAxisExtent: 240 + (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(0, 80).toDouble() * 8,
+                    ),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
                     children: [
@@ -425,7 +428,10 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
                 if (online.isNotEmpty && books.isNotEmpty)
                   ListTile(title: Text(_label(context, 'Local novels', '本地小说'))),
                 if (_grid && books.isNotEmpty)
-                  GridView.extent(maxCrossAxisExtent: 200, mainAxisExtent: 240 + (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(0, 80).toDouble() * 8,
+                  GridView(gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 200,
+                      mainAxisExtent: 240 + (MediaQuery.textScalerOf(context).scale(16) - 16).clamp(0, 80).toDouble() * 8,
+                    ),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     shrinkWrap: true, physics: const NeverScrollableScrollPhysics(),
                     children: [

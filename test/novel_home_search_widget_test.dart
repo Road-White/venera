@@ -33,6 +33,18 @@ NovelSourceDescriptor descriptor(String key) => NovelSourceDescriptor(
   lastReviewed: DateTime.now().toIso8601String().substring(0, 10),
 );
 
+/// The confirmation route keeps the loading indicator alive until the user
+/// answers. Wait only for the finite dialog-entry animation, not all app frames.
+Future<void> pumpConsentDialog(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
+  expect(find.byType(AlertDialog), findsOneWidget);
+  expect(find.text('Access online sources?'), findsOneWidget);
+}
+
+Finder consentAction(String label) => find.descendant(
+  of: find.byType(AlertDialog), matching: find.text(label));
+
 void main() {
   testWidgets('home opens separate search, cancel is offline; submit records and ranks',
       (tester) async {
@@ -56,14 +68,16 @@ void main() {
     await tester.enterText(find.byType(TextField), '星光');
     expect(calls, 0);
     await tester.testTextInput.receiveAction(TextInputAction.search);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Cancel'));
+    await pumpConsentDialog(tester);
+    expect(calls, 0);
+    await tester.tap(consentAction('Cancel'));
     await tester.pumpAndSettle();
     expect(calls, 0);
     expect(history.saved, isEmpty);
     await tester.tap(find.byTooltip('Search'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Continue once'));
+    await pumpConsentDialog(tester);
+    expect(calls, 0);
+    await tester.tap(consentAction('Continue once'));
     await tester.pumpAndSettle();
     expect(calls, 2);
     expect(history.saved, ['星光']);
@@ -93,8 +107,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, 0);
     await tester.tap(find.text('Load catalogs'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Continue once'));
+    await pumpConsentDialog(tester);
+    await tester.tap(consentAction('Continue once'));
     await tester.pumpAndSettle();
     expect(calls, 1);
     expect(find.text('Source catalog'), findsOneWidget);
@@ -115,8 +129,8 @@ void main() {
     )));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Load catalogs'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Continue once'));
+    await pumpConsentDialog(tester);
+    await tester.tap(consentAction('Continue once'));
     await tester.pumpAndSettle();
     expect(find.text('Source recommendations'), findsOneWidget);
     expect(find.text('Source rankings'), findsOneWidget);

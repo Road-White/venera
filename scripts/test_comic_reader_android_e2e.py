@@ -94,6 +94,40 @@ class Helpers(unittest.TestCase):
         tree.append(node("more", box="[100,0][130,20]"))
         self.assertIsNone(runner.row_action(tree,"Local","more"))
 
+    def test_actual_ci_tooltip_wrapper_exact_replay(self):
+        path = pathlib.Path(__file__).parent / "fixtures/comic_ci_folders.xml"
+        tree = ET.parse(path).getroot()
+        target = runner.choose(tree, {"Folders"}, {runner.PACKAGE}, clickable=True)
+        self.assertIsNotNone(target)
+        self.assertEqual(target.get("content-desc"), "Folders")
+        self.assertEqual(runner.bounds(target), (21,406,147,532))
+        child = list(target)[0]
+        # No click when geometry, package, enablement or uniqueness differs.
+        original = dict(child.attrib)
+        for attr, value in [
+            ("bounds", "[22,406][147,532]"),
+            ("enabled", "false"), ("package", "other"),
+            ("content-desc", "different action"),
+        ]:
+            child.set(attr,value)
+            self.assertIsNone(runner.choose(tree, {"Folders"}, {runner.PACKAGE}, clickable=True))
+            child.attrib.clear()
+            child.attrib.update(original)
+        target.append(ET.Element("node",original))
+        self.assertIsNone(runner.choose(tree, {"Folders"}, {runner.PACKAGE}, clickable=True))
+
+    def test_named_row_menu_tooltip_can_validate_same_bounds_action(self):
+        tree = ET.Element("hierarchy")
+        tree.append(node("Local", click="false"))
+        tooltip = node("more", box="[60,0][90,20]", click="false")
+        button = node("", box="[60,0][90,20]")
+        button.set("class","android.widget.Button")
+        tooltip.append(button)
+        tree.append(tooltip)
+        self.assertIs(runner.row_action(tree,"Local","more"),tooltip)
+        button.set("bounds","[61,0][90,20]")
+        self.assertIsNone(runner.row_action(tree,"Local","more"))
+
     def test_guard_precedes_device_and_fixture_actions(self):
         with patch.object(runner, "require_disposable", side_effect=AssertionError("wrong runner")), \
              patch.object(runner, "children") as children, patch.object(runner, "adb") as adb:

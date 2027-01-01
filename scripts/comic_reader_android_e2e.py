@@ -140,26 +140,46 @@ def labels(node):
             for s in node.get(key, "").splitlines() if s.strip()}
 
 
+def verified_click(node, packages, parents):
+    # Android Flutter Tooltip may expose a non-clickable labelled wrapper
+    # around one unlabelled actual button. Only its exact same-bounds,
+    # same-package, enabled, clickable child can validate this label.
+    if not eligible(node, packages):
+        return False
+    if node.get("clickable") == "true":
+        return True
+    children = [
+        child for child in node
+        if eligible(child, packages)
+        and child.get("package") == node.get("package")
+        and child.get("clickable") == "true"
+        and child.get("class") == "android.widget.Button"
+        and not labels(child)
+        and bounds(child) == bounds(node)
+    ]
+    if len(children) == 1:
+        return len(list(node)) == 1
+    if children:
+        return False
+    # Text in a DocumentsUI file card can be non-clickable while its
+    # containing card is clickable. Require that exact same-package card.
+    parent = parents.get(node)
+    nx, ny = center(node)
+    while parent is not None and eligible(parent, packages):
+        if parent.get("package") != node.get("package"):
+            return False
+        if parent.get("clickable") == "true":
+            x1,y1,x2,y2 = bounds(parent)
+            return x1 <= nx <= x2 and y1 <= ny <= y2
+        parent = parents.get(parent)
+    return False
+
+
 def choose(tree, names, packages, *, clickable=False):
     parents = {child: parent for parent in tree.iter() for child in parent}
-
-    def verified_click(node):
-        # Text in a DocumentsUI file card can be non-clickable while its
-        # containing card is clickable. Require that exact same-package card.
-        parent = node
-        nx, ny = center(node)
-        while parent is not None and eligible(parent, packages):
-            if parent.get("package") != node.get("package"):
-                return False
-            if parent.get("clickable") == "true":
-                x1,y1,x2,y2 = bounds(parent)
-                return x1 <= nx <= x2 and y1 <= ny <= y2
-            parent = parents.get(parent)
-        return False
-
     candidates = [n for n in tree.iter("node") if eligible(n, packages)
                   and labels(n).intersection(names)
-                  and (not clickable or verified_click(n))]
+                  and (not clickable or verified_click(n, packages, parents))]
     # The reader renders the text twice (stroke/fill) at identical bounds. For
     # read-only proof, identical bounds are allowed; clicks require uniqueness.
     if len(candidates) == 1:
@@ -175,8 +195,14 @@ def row_action(tree, text, button_name=None):
         return None
     x1,y1,x2,y2 = bounds(label)
     result = []
+    parents = {child: parent for parent in tree.iter() for child in parent}
     for node in tree.iter("node"):
-        if not eligible(node, {PACKAGE}) or node.get("clickable") != "true":
+        if not eligible(node, {PACKAGE}):
+            continue
+        if button_name is None:
+            if node.get("clickable") != "true":
+                continue
+        elif not verified_click(node, {PACKAGE}, parents):
             continue
         x,y = center(node)
         if x <= x2 or not y1 <= y <= y2:

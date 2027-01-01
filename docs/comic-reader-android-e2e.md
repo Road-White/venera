@@ -2,7 +2,7 @@
 
 独立脚本：`scripts/comic_reader_android_e2e.py`。
 先运行 `python3 -m unittest discover -s scripts -p test_comic_reader_android_e2e.py`。
-此六个纯 Python helper 用例已通过（不是 Android E2E）。
+此八个 Python helper 用例已通过（含真实 CI XML 回放）（不是 Android E2E）。
 
 ## 集成方式
 
@@ -38,3 +38,9 @@ python3 scripts/comic_reader_android_e2e.py android-test-output/comic-reader
 
 本地漫画的单张图片收藏当前由生产 Reader 明确拒绝，故这里测整册漫画收藏，而非图片收藏。
 未覆盖用户真实来源、原生 ZIP 导出再导入、设备真实文件或真机。脚本已接入 Android APK verification 的独立 AVD job，尚无实际 AVD 结果；首次 CI 需核对证据及失败边界。
+
+## 首轮真实失败与校准
+
+[run 53106868273 job 164455673153](https://github.com/Road-White/venera/actions/runs/53106868273/job/164455673153)：实际三次桌面就绪及 APK 前台稳定 30 秒均通过；进入 Favorites 后 Folders tooltip 未被旧 selector 识别，未进入 CBZ 导入或阅读。实证 artifact 18388757874（SHA256 dbdabf3445b5addc2f18c9ffa1e7475b8d916f089a62f91a69536a43b567353b、CRC 全过）。
+
+真实 XML 中 Folders 为非 clickable 父节点，唯一同包无标签 clickable Button 子节点，父子 bounds 均 [21,406][147,532]。精确同 bounds、同包、唯一 enabled Button 才允许标签点击；实际 XML 保存在 fixtures/comic_ci_folders.xml，负向改变 bounds/包名/enable/标签/重复子节点均拒绝。仅校准 selector，不更改 AVD gate、生产 UI 或放宽其他条件；本机 Flutter 129/129、E2E helpers 22/22、readiness 10/10，待最新 CI。

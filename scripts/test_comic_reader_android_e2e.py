@@ -128,6 +128,12 @@ class Helpers(unittest.TestCase):
         button.set("bounds","[61,0][90,20]")
         self.assertIsNone(runner.row_action(tree,"Local","more"))
 
+    def test_old_local_row_is_not_a_proven_folder_menu_target(self):
+        path = pathlib.Path(__file__).parent / "fixtures/comic_ci_local_merged.xml"
+        tree = ET.parse(path).getroot()
+        self.assertIsNone(runner.choose(tree, {"Local folder options"}, {runner.PACKAGE}, clickable=True))
+        self.assertIsNone(runner.row_action(tree, "Local", "more"))
+
     def test_guard_precedes_device_and_fixture_actions(self):
         with patch.object(runner, "require_disposable", side_effect=AssertionError("wrong runner")), \
              patch.object(runner, "children") as children, patch.object(runner, "adb") as adb:

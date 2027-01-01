@@ -7,6 +7,7 @@ class Select extends StatelessWidget {
     required this.values,
     this.onTap,
     this.minWidth,
+    this.semanticLabel,
   });
 
   final String? current;
@@ -16,10 +17,11 @@ class Select extends StatelessWidget {
   final void Function(int index)? onTap;
 
   final double? minWidth;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    final select = Container(
       decoration: BoxDecoration(
         border: Border.all(color: context.colorScheme.outlineVariant),
         borderRadius: BorderRadius.circular(4),
@@ -73,6 +75,13 @@ class Select extends StatelessWidget {
           ],
         ).padding(const EdgeInsets.symmetric(horizontal: 12, vertical: 4)),
       ),
+    );
+    if (semanticLabel == null) return select;
+    return Semantics(
+      container: true,
+      label: semanticLabel,
+      button: true,
+      child: select,
     );
   }
 }

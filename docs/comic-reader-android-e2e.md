@@ -44,3 +44,9 @@ python3 scripts/comic_reader_android_e2e.py android-test-output/comic-reader
 [run 53106868273 job 164455673153](https://github.com/Road-White/venera/actions/runs/53106868273/job/164455673153)：实际三次桌面就绪及 APK 前台稳定 30 秒均通过；进入 Favorites 后 Folders tooltip 未被旧 selector 识别，未进入 CBZ 导入或阅读。实证 artifact 18388757874（SHA256 dbdabf3445b5addc2f18c9ffa1e7475b8d916f089a62f91a69536a43b567353b、CRC 全过）。
 
 真实 XML 中 Folders 为非 clickable 父节点，唯一同包无标签 clickable Button 子节点，父子 bounds 均 [21,406][147,532]。精确同 bounds、同包、唯一 enabled Button 才允许标签点击；实际 XML 保存在 fixtures/comic_ci_folders.xml，负向改变 bounds/包名/enable/标签/重复子节点均拒绝。仅校准 selector，不更改 AVD gate、生产 UI 或放宽其他条件；本机 Flutter 129/129、E2E helpers 22/22、readiness 10/10，待最新 CI。
+
+## 第二轮真实阻塞与局部可访问性修复
+
+[run 53108878781 job 164461418866](https://github.com/Road-White/venera/actions/runs/53108878781/job/164461418866) 三次新桌面就绪、稳定启动30秒、Folders实际打开成功；随后 Local 三点菜单在 Android XML 中仅暴露整个 Local clickable 行（[0,275][786,412]），没有单独 more 边界。第二份实际 artifact 18389529520 SHA c323bc292e9b37cd81cc4d7c4b76b58e27fbd2371c8675de7f12cbedbed8d4e4、CRC通过；原生CBZ/收藏/翻页未进入。保留实际 XML replay fixture comic_ci_local_merged.xml，验证旧语义不能被误判为菜单。
+
+只对两个收藏相关控件增加可选独立 Semantics label：Local folder options（简繁中）、Import Add to favorites 的 Select a folder（既有翻译）。真实已有按钮、菜单、选中值、布局及未启用组件均保留。新增三项 Flutter widget 测试：320px/1.6×中英文真实独立 SemanticsAction.tap 打开现有菜单/选择真实合成值、保留原 Local/More/Add to favorites/当前值；未启用控件正常动作。短合成菜单名称避免 Flutter Ahem 对既有固定宽度弹菜单长文本尺寸的干扰，不声称实际原生大字长文本 popup 已验。脚本只按明确新标签操作，不依赖截图坐标。实际Flutter完整132/132，Python E2E23/23（comic helper9）及readiness10/10；新head待原生验证。

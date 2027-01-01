@@ -128,6 +128,7 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
           Text("Local".tl),
           const Spacer(),
           MenuButton(
+            semanticLabel: 'Local folder options'.tl,
             entries: [
               MenuEntry(
                 icon: Icons.add,

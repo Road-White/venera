@@ -325,7 +325,7 @@ def run(out):
 
     action(out, "favorites-tab", "Favorites")
     action(out, "folder-selector", "Folders")
-    verified_row_action(out, "local-folder-menu", "Local", "more")
+    action(out, "local-folder-menu", "Local folder options")
     action(out, "create-folder", "Create Folder")
     wait_node(out, "new-folder-dialog", ["New Folder"])
     field = wait_node(out, "folder-name", ["Folder Name"])
@@ -337,7 +337,7 @@ def run(out):
     action(out, "home-again", "Home")
     action(out, "import", "Import")
     action(out, "import-archive", "An archive file")
-    verified_row_action(out, "favorite-selector", "Add to favorites")
+    action(out, "favorite-selector", "Select a folder")
     action(out, "favorite-folder-selected", folder)
     action(out, "import-select", "Select")
     select_fixture(out, filename)

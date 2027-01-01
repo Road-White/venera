@@ -7,6 +7,7 @@ import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
+import 'package:venera/foundation/comic_source/source_list_url.dart';
 import 'package:venera/foundation/log.dart';
 import 'package:venera/network/app_dio.dart';
 import 'package:venera/network/cookie_jar.dart';
@@ -244,7 +245,7 @@ class _BodyState extends State<_Body> {
                   onPressed: () {
                     showPopUpWidget(
                       App.rootContext,
-                      _ComicSourceList(handleAddSource),
+                      ComicSourceList(handleAddSource),
                     );
                   },
                 ),
@@ -328,57 +329,69 @@ class _BodyState extends State<_Body> {
   }
 }
 
-class _ComicSourceList extends StatefulWidget {
-  const _ComicSourceList(this.onAdd);
+class ComicSourceList extends StatefulWidget {
+  const ComicSourceList(
+    this.onAdd, {
+    super.key,
+    this.initialUrl,
+    this.fetchEntries,
+    this.saveUrl,
+  });
 
   final Future<void> Function(String) onAdd;
+  final String? initialUrl;
+  final Future<List> Function(String)? fetchEntries;
+  final void Function(String)? saveUrl;
 
   @override
-  State<_ComicSourceList> createState() => _ComicSourceListState();
+  State<ComicSourceList> createState() => _ComicSourceListState();
 }
 
-class _ComicSourceListState extends State<_ComicSourceList> {
+class _ComicSourceListState extends State<ComicSourceList> {
   List? json;
   bool changed = false;
   var controller = TextEditingController();
+  String? loadedListUrl;
+  int loadGeneration = 0;
 
   void load() async {
-    if (json != null) {
+    final requestedUrl = controller.text.trim();
+    final generation = ++loadGeneration;
+    setState(() {
+      json = requestedUrl.isEmpty ? [] : null;
+      loadedListUrl = null;
+    });
+    if (requestedUrl.isEmpty) return;
+    try {
+      final List entries;
+      if (widget.fetchEntries != null) {
+        entries = await widget.fetchEntries!(requestedUrl);
+      } else {
+        var res = await AppDio().get<String>(requestedUrl);
+        if (res.statusCode != 200) {
+          throw "error";
+        }
+        entries = jsonDecode(res.data!) as List;
+      }
+      if (!mounted || generation != loadGeneration) return;
       setState(() {
-        json = null;
+        json = entries;
+        loadedListUrl = requestedUrl;
       });
-    }
-    if (controller.text.isEmpty) {
+    } catch (e) {
+      if (!mounted || generation != loadGeneration) return;
+      context.showMessage(message: "Network error".tl);
       setState(() {
         json = [];
+        loadedListUrl = null;
       });
-      return;
-    }
-    var dio = AppDio();
-    try {
-      var res = await dio.get<String>(controller.text);
-      if (res.statusCode != 200) {
-        throw "error";
-      }
-      if (mounted) {
-        setState(() {
-          json = jsonDecode(res.data!);
-        });
-      }
-    } catch (e) {
-      context.showMessage(message: "Network error".tl);
-      if (mounted) {
-        setState(() {
-          json = [];
-        });
-      }
     }
   }
 
   @override
   void initState() {
     super.initState();
-    controller.text = appdata.settings['comicSourceListUrl'];
+    controller.text = widget.initialUrl ?? appdata.settings['comicSourceListUrl'];
     load();
   }
 
@@ -386,9 +399,14 @@ class _ComicSourceListState extends State<_ComicSourceList> {
   void dispose() {
     super.dispose();
     if (changed) {
-      appdata.settings['comicSourceListUrl'] = controller.text;
-      appdata.saveData();
+      if (widget.saveUrl != null) {
+        widget.saveUrl!(controller.text);
+      } else {
+        appdata.settings['comicSourceListUrl'] = controller.text;
+        appdata.saveData();
+      }
     }
+    controller.dispose();
   }
 
   @override
@@ -398,9 +416,11 @@ class _ComicSourceListState extends State<_ComicSourceList> {
 
   Widget buildBody() {
     var currentKey = ComicSource.all().map((e) => e.key).toList();
+    final entries = json;
+    final listUrl = loadedListUrl;
 
     return ListView.builder(
-      itemCount: (json?.length ?? 1) + 1,
+      itemCount: (entries?.length ?? 1) + 1,
       itemBuilder: (context, index) {
         if (index == 0) {
           return Container(
@@ -461,7 +481,7 @@ class _ComicSourceListState extends State<_ComicSourceList> {
           );
         }
 
-        if (index == 1 && json == null) {
+        if (index == 1 && entries == null) {
           return Center(
             child: CircularProgressIndicator(
               strokeWidth: 2,
@@ -471,40 +491,36 @@ class _ComicSourceListState extends State<_ComicSourceList> {
 
         index--;
 
-        var key = json![index]["key"];
+        final entry = entries![index];
+        var key = entry["key"];
         var action = currentKey.contains(key)
             ? const Icon(Icons.check, size: 20).paddingRight(8)
             : Button.filled(
                 child: Text("Add".tl),
                 onPressed: () async {
-                  var fileName = json![index]["fileName"];
-                  var url = json![index]["url"];
-                  if (url == null || !(url.toString()).isURL) {
-                    var listUrl =
-                        appdata.settings['comicSourceListUrl'] as String;
-                    if (listUrl
-                        .replaceFirst("https://", "")
-                        .replaceFirst("http://", "")
-                        .contains("/")) {
-                      url =
-                          listUrl.substring(0, listUrl.lastIndexOf("/") + 1) +
-                          fileName;
-                    } else {
-                      url = '$listUrl/$fileName';
+                  try {
+                    final url = resolveComicSourceListEntryUrl(
+                      listUrl!,
+                      explicitUrl: entry["url"],
+                      fileName: entry["fileName"],
+                    );
+                    await widget.onAdd(url);
+                    if (mounted) setState(() {});
+                  } on FormatException catch (error) {
+                    if (mounted) {
+                      context.showMessage(message: error.message);
                     }
                   }
-                  await widget.onAdd(url);
-                  setState(() {});
                 },
               ).fixHeight(32);
 
-        var description = json![index]["version"];
-        if (json![index]["description"] != null) {
-          description = "$description\n${json![index]["description"]}";
+        var description = entry["version"];
+        if (entry["description"] != null) {
+          description = "$description\n${entry["description"]}";
         }
 
         return ListTile(
-          title: Text(json![index]["name"]),
+          title: Text(entry["name"]),
           subtitle: Text(description),
           trailing: action,
         );

@@ -106,6 +106,9 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(requests, isEmpty);
+      // Cancel must leave the expanded TOC intact and ready to retry.
+      expect(find.text('Load chapters'), findsOneWidget);
+      await tester.ensureVisible(find.text('Load chapters'));
       await tester.tap(find.text('Load chapters'));
       // The in-progress indicator deliberately animates behind the dialog;
       // pump only its transition instead of waiting for every frame to settle.
@@ -118,6 +121,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(requests, [novel.chaptersUrl]);
       expect(find.text('First chapter'),findsOneWidget);
+      await tester.ensureVisible(find.text('First chapter'));
       expect(directory.listSync(), isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
     });

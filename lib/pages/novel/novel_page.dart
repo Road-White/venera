@@ -2,6 +2,7 @@ import 'package:venera/pages/novel/text_search_page.dart';
 import 'package:flutter/material.dart';
 import 'package:venera/pages/novel/novel_widgets.dart';
 import 'package:venera/foundation/novel/store.dart';
+import 'package:venera/foundation/novel/metadata_scan.dart';
 import 'package:venera/foundation/novel/catalog.dart';
 import 'package:venera/foundation/novel/online.dart';
 import 'package:venera/foundation/novel/online_shelf.dart';
@@ -13,6 +14,8 @@ String _label(BuildContext context, String en, String zh) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
 enum NovelShelfView { library, favorites, progress }
+
+enum _NovelImportIssue { picker, read, store, notListed }
 
 class NovelLibraryPage extends StatefulWidget {
   const NovelLibraryPage({super.key, required this.store, this.view = NovelShelfView.library});
@@ -29,7 +32,11 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
   OnlineShelfStore get _shelf => OnlineShelfStore(widget.store.directory);
   String _query = '';
   bool _busy = true;
-  String? _error;
+  List<NovelScanIssue> _localIssues = [];
+  List<NovelScanIssue> _onlineIssues = [];
+  int _reloadGeneration = 0;
+  _NovelImportIssue? _importIssue;
+  String? _pendingListedId;
 
   @override
   void initState() {
@@ -37,38 +44,139 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
     _reload();
   }
 
-  Future<void> _reload() async {
+  Future<NovelScanResult<T>> _scan<T>(
+    Future<NovelScanResult<T>> Function() scan,
+  ) async {
     try {
-      final books = await widget.store.listBooks();
-      if (mounted) setState(() { _books = books; _error = null; });
-      final online = await _shelf.list();
-      if (mounted) setState(() => _online = online);
-    } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      return await scan();
+    } catch (_) {
+      // A failure outside the per-record scanner must never prevent the
+      // other shelf from loading. Do not expose raw file paths or values.
+      return NovelScanResult<T>([], const [
+        NovelScanIssue(NovelScanIssueKind.directoryUnreadable),
+      ]);
     }
   }
 
-  Future<void> _import() async {
+  Future<void> _reload() async {
+    if (!mounted) return;
+    final generation = ++_reloadGeneration;
     setState(() => _busy = true);
+    final local = await _scan(widget.store.scanBooks);
+    final online = await _scan(_shelf.scanEntries);
+    if (!mounted || generation != _reloadGeneration) return;
+    setState(() {
+      _books = local.records;
+      _online = online.records;
+      _localIssues = local.issues;
+      _onlineIssues = online.issues;
+      if (_pendingListedId != null && _books.any((book) => book.id == _pendingListedId)) {
+        _pendingListedId = null;
+        _importIssue = null;
+      }
+      _busy = false;
+    });
+  }
+
+  Widget _scanWarning(BuildContext context, bool local, List<NovelScanIssue> issues) {
+    final title = local
+      ? _label(context, 'Local novel shelf: scan incomplete', '本地小说书架：扫描未完成')
+      : _label(context, 'Online novel shelf: scan incomplete', '在线小说书架：扫描未完成');
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text(_label(context,
+                '${issues.length} unreadable records or scan errors. Files were kept; readable books remain available.',
+                '${issues.length} 条记录无法读取或扫描异常。文件已保留，可读书籍仍可使用。')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _import() async {
+    setState(() {
+      _busy = true;
+      _importIssue = null;
+      _pendingListedId = null;
+    });
+    NovelBook? imported;
+    var stage = _NovelImportIssue.picker;
     try {
       final selected = await selectFile(ext: ['txt', 'TXT']);
-      if (selected == null) return;
+      if (selected == null) {
+        return;
+      }
+      stage = _NovelImportIssue.read;
       if (await File(selected.path).length() > NovelStore.maxBytes) {
         throw const FormatException('TXT exceeds the 5 MiB import limit');
       }
-      await widget.store.importBook(
-        selected.name.replaceFirst(RegExp(r'\.txt$', caseSensitive: false), ''),
-        await selected.readAsBytes(),
-      );
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
-      }
+      final title = selected.name.replaceFirst(RegExp(r'\.txt$', caseSensitive: false), '');
+      final bytes = await selected.readAsBytes();
+      stage = _NovelImportIssue.store;
+      imported = await widget.store.importBook(title, bytes);
+    } catch (_) {
+      if (mounted) setState(() => _importIssue = stage);
     } finally {
       await _reload();
+      if (imported != null && mounted) {
+        final id = imported.id;
+        if (!_books.any((book) => book.id == id)) {
+          setState(() {
+            _importIssue = _NovelImportIssue.notListed;
+            _pendingListedId = id;
+          });
+        }
+      }
     }
+  }
+
+  Widget _importWarning(BuildContext context, _NovelImportIssue issue) {
+    final message = switch (issue) {
+      _NovelImportIssue.picker => _label(context,
+        'Could not open the TXT file picker. Try importing again.',
+        '无法打开 TXT 文件选择器，请重新导入。'),
+      _NovelImportIssue.read => _label(context,
+        'Could not read the selected TXT or it exceeds 5 MiB. Check the file and try again.',
+        '无法读取选中的 TXT，或文件超过 5 MiB。请检查文件后重试。'),
+      _NovelImportIssue.store => _label(context,
+        'Could not import the selected TXT. Check its UTF-8 format and storage, then try again.',
+        '未能导入选中的 TXT。请检查 UTF-8 格式及存储后重试。'),
+      _NovelImportIssue.notListed => _label(context,
+        'TXT imported but not listed in the shelf. Refresh to check again.',
+        'TXT 已导入但未显示在书架，请刷新后查看。'),
+    };
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(message),
+              TextButton(
+                onPressed: () => setState(() {
+                  _importIssue = null;
+                  _pendingListedId = null;
+                }),
+                child: Text(_label(context, 'Dismiss import message', '关闭导入提示')),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _toggle(NovelBook book) async {
@@ -184,15 +292,27 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
             ),
           ),
           if (_busy) const LinearProgressIndicator(),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(_error!),
-            ),
-          Expanded(
+           Expanded(
             child: ListView(
               children: [
-                if (!_busy && _error == null && books.isEmpty && online.isEmpty)
+                if (_importIssue != null)
+                  _importWarning(context, _importIssue!),
+                if (_localIssues.isNotEmpty)
+                  _scanWarning(context, true, _localIssues),
+                if (_onlineIssues.isNotEmpty)
+                  _scanWarning(context, false, _onlineIssues),
+                if (_localIssues.isNotEmpty || _onlineIssues.isNotEmpty ||
+                    _importIssue == _NovelImportIssue.notListed)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _busy ? null : _reload,
+                      icon: const Icon(Icons.refresh),
+                      label: Text(_label(context, 'Refresh shelf', '刷新书架')),
+                    ),
+                  ),
+                if (!_busy && _localIssues.isEmpty && _onlineIssues.isEmpty &&
+                    _importIssue == null && books.isEmpty && online.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(16),
                     child: Text(empty),

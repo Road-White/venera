@@ -249,6 +249,44 @@ def verify_app_log(data):
         raise AssertionError("Unhandled Flutter exception in logcat")
 
 
+def verify_local_book_ready(tree):
+    """Only accept a completed native import with one saved page-2 title."""
+    button = find_label(tree, ["Import TXT"])
+    if (button is None or button.get("package") != PACKAGE
+            or button.get("enabled") != "true"
+            or button.get("clickable") != "true"):
+        return False
+    if find_label(tree, ["Dismiss import message"]) is not None:
+        raise AssertionError("TXT reimport returned an import failure or missing-book message")
+    titles = []
+    for node in tree.iter("node"):
+        if node.get("package") != PACKAGE:
+            continue
+        lines = [line.strip() for value in (node.get("text", ""), node.get("content-desc", ""))
+                 for line in value.splitlines()]
+        if "venera_ci_novel" in lines:
+            titles.append(lines)
+    if not titles:
+        return False
+    if len(titles) != 1 or "Page 2" not in titles[0]:
+        raise AssertionError("TXT reimport duplicated a book or lost the saved page")
+    return True
+
+
+def wait_local_book_ready(out, step, timeout=50):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            tree = dump(out, step)
+        except (subprocess.SubprocessError, ET.ParseError):
+            time.sleep(1)
+            continue
+        if verify_local_book_ready(tree):
+            return
+        time.sleep(1)
+    raise AssertionError("Timed out waiting for local TXT reimport to complete")
+
+
 def run(out):
     if adb("shell", "getprop", "ro.kernel.qemu").strip() != b"1":
         raise AssertionError("Refusing to test a non-emulator device")
@@ -279,6 +317,24 @@ def run(out):
     tap_label(out, "13-reloaded-book", "venera_ci_novel")
     wait_label(out, "14-restored-page", "2 / 2")
     shot(out, "reader-restored-page")
+    # Reimport the exact same local fixture after marking favorite. Neither
+    # storage identity, page 2 nor favorite state may be replaced by reimport.
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tap_label(out, "14a-favorite-local", "Toggle favorite")
+    wait_local_book_ready(out, "14b-favorite-save-complete")
+    tap_label(out, "14c-favorites-before", "Favorites")
+    wait_label(out, "14c-favorites-screen", "Novel favorites")
+    wait_label(out, "14d-favorite-visible", "venera_ci_novel")
+    tap_label(out, "14e-back-bookshelf", "Bookshelf")
+    wait_label(out, "14e-library-screen", "Novel library")
+    tap_label(out, "14f-reimport-same-txt", "Import TXT")
+    select_download(out, "14g-reimport-picker", "venera_ci_novel.txt")
+    wait_local_book_ready(out, "14h-reimport-one-book-page-two")
+    tap_label(out, "14i-favorites-after", "Favorites")
+    wait_label(out, "14i-favorites-screen", "Novel favorites")
+    tap_label(out, "14j-favorite-book-retained", "venera_ci_novel")
+    wait_label(out, "14k-reimport-restored-page", "2 / 2")
+    shot(out, "reader-reimport-page-and-favorite")
     run_catalog_test(out)
     online_ref = os.environ.get('VENERA_ONLINE_FIXTURE_REF')
     if online_ref:
@@ -289,7 +345,7 @@ def run(out):
     (out / "logcat.txt").write_bytes(log)
     verify_app_log(log)
     (out / "result.txt").write_text(
-        "PASS: real TXT import, page navigation and cold restoration; "
+        "PASS: real TXT import, page navigation, cold restoration and same-TXT reimport preserving favorite/page; "
         "real JSON import, disabled descriptor, cancelled replacement, "
         "cold catalog restoration, unchanged book progress and preview consent cancellation.\n"
     )

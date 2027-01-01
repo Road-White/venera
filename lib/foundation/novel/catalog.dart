@@ -169,6 +169,21 @@ class NovelCatalogStore {
 
   final File file;
 
+  // Serialize writes across store instances in this isolate. A failed write
+  // does not poison the queue, and completed paths are removed from it.
+  static final _pending = <String, Future<void>>{};
+
+  Future<T> _mutate<T>(Future<T> Function() operation) {
+    final key = file.absolute.path;
+    final previous = _pending[key] ?? Future<void>.value();
+    final result = previous.then((_) => operation());
+    final tail = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    _pending[key] = tail;
+    return result.whenComplete(() {
+      if (identical(_pending[key], tail)) _pending.remove(key);
+    });
+  }
+
   Future<List<NovelSourceDescriptor>> load({DateTime? today}) async {
     if (!await file.exists()) return const [];
     if (await file.length() > maxNovelCatalogBytes) {
@@ -181,12 +196,12 @@ class NovelCatalogStore {
         allowExpiredForDisplay: true);
   }
 
-  Future<void> replace(List<int> bytes, {DateTime? today}) async {
+  Future<void> replace(List<int> bytes, {DateTime? today}) => _mutate(() async {
     final sources = decodeNovelCatalog(bytes, today: today);
     await _save(sources, today: today, preserveExpired: false);
-  }
+  });
 
-  Future<void> merge(List<int> bytes, {DateTime? today}) async {
+  Future<void> merge(List<int> bytes, {DateTime? today}) => _mutate(() async {
     final incoming = decodeNovelCatalog(bytes, today: today);
     final existing = await load(today: today);
     final conflict = novelCatalogConflict(existing, incoming);
@@ -197,7 +212,23 @@ class NovelCatalogStore {
     final additions = incoming.where((source) => !keys.contains(source.key));
     if (additions.isEmpty) return;
     await _save([...existing, ...additions], today: today, preserveExpired: true);
-  }
+  });
+
+  /// Remove only the descriptor the user confirmed. If another action has
+  /// replaced it with different data, require fresh confirmation instead of
+  /// deleting the updated source. Book storage is deliberately untouched.
+  Future<bool> remove(NovelSourceDescriptor selected, {DateTime? today}) =>
+      _mutate(() async {
+        final existing = await load(today: today);
+        final matches = existing.where((source) => source.key == selected.key);
+        if (matches.isEmpty) return false;
+        if (novelCatalogConflict(existing, [selected]) != null) {
+          throw const FormatException('Source has changed. Confirm removal again.');
+        }
+        await _save(existing.where((s) => s.key != selected.key).toList(),
+            today: today, preserveExpired: true);
+        return true;
+      });
 
   Future<void> _save(List<NovelSourceDescriptor> sources,
       {DateTime? today, required bool preserveExpired}) async {

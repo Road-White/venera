@@ -77,13 +77,20 @@ void main() {
       await tester.tap(find.text('Novels'));
       await settle(tester);
       expect(find.text('Comic explore fixture'), findsNothing);
+      expect(find.text('Novel home'), findsOneWidget);
+      expect(find.bySemanticsLabel('Bookshelf').hitTestable(), findsOneWidget);
+      expect(find.bySemanticsLabel('Source management').hitTestable(), findsOneWidget);
+      expect(find.bySemanticsLabel('Favorites').hitTestable(), findsNothing);
+      expect(find.bySemanticsLabel('Reading progress').hitTestable(), findsNothing);
+      await tester.tap(find.bySemanticsLabel('Bookshelf').hitTestable());
+      await settle(tester);
       expect(find.text('Fixture kept'), findsOneWidget);
       expect(find.text('Fixture unread'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'unread');
       await settle(tester);
       expect(find.text('Fixture kept'), findsNothing);
       expect(find.text('Fixture unread'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('Favorites').hitTestable().last);
+      await tester.tap(find.text('Favorites').hitTestable().last);
       await settle(tester);
       expect(find.text('Novel favorites'), findsOneWidget);
       expect(find.text('Fixture unread'), findsNothing);
@@ -104,13 +111,13 @@ void main() {
       await settle(tester);
       expect(find.text('Novel favorites'), findsOneWidget);
       await tester.tap(
-        find.bySemanticsLabel('Reading progress').hitTestable().last,
+        find.text('Reading progress').hitTestable().last,
       );
       await settle(tester);
       expect(find.text('Novel reading progress'), findsOneWidget);
       expect(find.text('Fixture kept'), findsOneWidget);
       expect(find.text('Fixture unread'), findsNothing);
-      await tester.tap(find.bySemanticsLabel('Sources').hitTestable().last);
+      await tester.tap(find.bySemanticsLabel('Source management').hitTestable().last);
       await settle(tester);
       expect(find.text('Novel sources'), findsOneWidget);
       expect(find.byTooltip('Import source URL'), findsOneWidget);
@@ -166,10 +173,12 @@ void main() {
       await settle(tester);
       await tester.tap(find.text('Novels'));
       await settle(tester);
+      await tester.tap(find.text('Bookshelf').hitTestable());
+      await settle(tester);
       await tester.tap(find.text('Original route book'));
       await settle(tester);
       expect(find.byType(NovelReaderPage), findsOneWidget);
-      await tester.tap(find.text('Sources').hitTestable());
+      await tester.tap(find.text('Source management').hitTestable());
       await settle(tester);
       expect(find.byType(NovelReaderPage), findsOneWidget);
       await tester.tap(find.text('Settings').hitTestable());
@@ -193,13 +202,13 @@ void main() {
       await tester.tap(find.text('Settings').hitTestable());
       await settle(tester);
       expect(find.byType(SettingsPage), findsOneWidget);
-      await tester.tap(find.text('Sources').hitTestable());
+      await tester.tap(find.text('Source management').hitTestable());
       await settle(tester);
       expect(find.byType(SettingsPage), findsOneWidget);
       App.mainNavigatorKey!.currentState!.maybePop();
       await settle(tester);
       expect(find.text('Novel library'), findsOneWidget);
-      await tester.tap(find.text('Sources').hitTestable());
+      await tester.tap(find.text('Source management').hitTestable());
       await settle(tester);
       expect(find.text('Novel sources'), findsOneWidget);
       expect(find.byTooltip('Back'), findsNothing);
@@ -263,6 +272,11 @@ void main() {
         );
         await settle(tester);
         await tester.tap(find.text('小说'));
+        await settle(tester);
+        expect(find.text('小说主页'), findsOneWidget);
+        expect(find.text('主页面').hitTestable(), findsOneWidget);
+        expect(find.text('书源管理').hitTestable(), findsOneWidget);
+        await tester.tap(find.bySemanticsLabel('书架').hitTestable());
         await settle(tester);
         expect(find.text('小说书架'), findsOneWidget);
         expect(find.text('导入本地 TXT 或打开小说来源在线阅读。'), findsOneWidget);

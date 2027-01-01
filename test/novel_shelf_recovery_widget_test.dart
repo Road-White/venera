@@ -179,7 +179,8 @@ void main() {
       await _settleFiles(tester);
       expect(find.text('在线小说书架：扫描未完成'), findsOneWidget);
       expect(find.text('本地小说书架：扫描未完成'), findsNothing);
-      await tester.scrollUntilVisible(find.text('健康本地小说'), 200);
+      await tester.scrollUntilVisible(find.text('健康本地小说'), 200,
+        scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)));
       expect(find.text('健康本地小说').hitTestable(), findsOneWidget);
       expect(await damaged.readAsString(), '{');
       expect(tester.takeException(), isNull);

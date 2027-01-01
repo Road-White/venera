@@ -561,6 +561,7 @@ class _ImportComicsWidgetState extends State<_ImportComicsWidget> {
                     ListTile(
                       title: Text("Add to favorites".tl),
                       trailing: Select(
+                        semanticLabel: "Select a folder".tl,
                         current: selectedFolder,
                         values: folders,
                         minWidth: 112,

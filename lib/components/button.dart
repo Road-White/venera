@@ -359,9 +359,14 @@ class _IconButtonState extends State<_IconButton> {
 }
 
 class MenuButton extends StatefulWidget {
-  const MenuButton({super.key, required this.entries});
+  const MenuButton({
+    super.key,
+    required this.entries,
+    this.semanticLabel,
+  });
 
   final List<MenuEntry> entries;
+  final String? semanticLabel;
 
   @override
   State<MenuButton> createState() => _MenuButtonState();
@@ -370,7 +375,7 @@ class MenuButton extends StatefulWidget {
 class _MenuButtonState extends State<MenuButton> {
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
+    final button = Tooltip(
       message: 'more'.tl,
       child: Button.icon(
         icon: const Icon(Icons.more_horiz),
@@ -384,6 +389,13 @@ class _MenuButtonState extends State<MenuButton> {
           );
         },
       ),
+    );
+    if (widget.semanticLabel == null) return button;
+    return Semantics(
+      container: true,
+      label: widget.semanticLabel,
+      button: true,
+      child: button,
     );
   }
 }

@@ -175,15 +175,20 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
       appBar: novelAppbar(context, Text(_l(context, 'Book details', '书籍详情'))),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         NovelResultCard(result: result, cover: cover),
+        // Keep optional sections in stable child slots. Inserting/removing a
+        // sibling before the TOC would otherwise discard its expansion state.
         if (result.coverUrl != null && cover == null)
           TextButton(onPressed: busy || !result.source.canAccess() ? null : () => run(loadCover),
-            child: Text(_l(context, 'Load source cover', '加载书源封面'))),
+            child: Text(_l(context, 'Load source cover', '加载书源封面')))
+        else const SizedBox.shrink(),
         const SizedBox(height: 16),
         Text(_l(context, 'Description', '简介'), style: Theme.of(context).textTheme.titleMedium),
         Text(result.description ?? _l(context, 'No description provided', '书源未提供简介')),
         const SizedBox(height: 16),
-        if (busy) const LinearProgressIndicator(),
-        if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (busy) const LinearProgressIndicator(),
+          if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        ]),
         Wrap(spacing: 8, runSpacing: 8, children: [
           OutlinedButton.icon(onPressed: busy || !canRead ? null : () => run(add),
             icon: const Icon(Icons.bookmark_add_outlined), label: Text(_l(context, 'Add to bookshelf', '加入书架'))),
@@ -191,6 +196,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
             icon: const Icon(Icons.menu_book), label: Text(_l(context, 'Start reading', '开始阅读'))),
         ]),
         if (result.book != null) ExpansionTile(
+          key: const PageStorageKey<String>('novel-detail-toc'),
           title: Text(_l(context, 'Table of contents', '目录')),
           children: [
             if (chapters == null)

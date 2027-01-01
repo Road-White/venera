@@ -12,6 +12,22 @@ class AccessibilityTests(unittest.TestCase):
         self.assertIsNotNone(node)
         self.assertEqual(find_bounds(node), ("30", "40"))
 
+    def test_table_of_contents_uses_actual_expansion_tile_accessibility_label(self):
+        # Replay actual CI new-20-contents.xml semantics and clickable bounds.
+        data = ET.fromstring(
+            '<hierarchy>'
+            '<node class="android.view.View" package="com.github.wgh136.venera" '
+            'content-desc="Collapsed" clickable="false" bounds="[42,1097][1038,1244]"/>'
+            '<node class="android.view.View" package="com.github.wgh136.venera" '
+            'content-desc="Table of contents, Collapsed" clickable="true" bounds="[42,1097][1038,1244]"/>'
+            '</hierarchy>'
+        )
+        self.assertIsNone(find_label(data, ["Table of contents"]))
+        node = find_label(data, ["Table of contents, Collapsed"])
+        self.assertIs(node, data[1])
+        self.assertEqual(node.get("clickable"), "true")
+        self.assertEqual(find_bounds(node), ("540", "1170"))
+
     def test_local_reimport_requires_one_ready_page_two_record(self):
         tree = ET.fromstring(
             '<hierarchy>'

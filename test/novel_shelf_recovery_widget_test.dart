@@ -127,32 +127,53 @@ void main() {
       expect(find.text('Novel home'), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('Bookshelf').hitTestable());
       await _settleFiles(tester);
+      Future<void> assertKeptBooks() async {
+        // The warning, filter controls and expanded online subtitle can put
+        // the last local row below the lazy ListView viewport. Exercise the
+        // actual shelf scroll rather than relying on off-screen widget builds.
+        expect(find.text('Local novel shelf: scan incomplete'), findsOneWidget);
+        expect(find.text('Online novel shelf: scan incomplete'), findsNothing);
+        expect(find.text('Kept online'), findsOneWidget);
+        expect(find.text('Unread online'), findsNothing);
+        final shelfScroll = find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        );
+        expect(shelfScroll, findsOneWidget);
+        final local = find.text('Kept local');
+        await tester.scrollUntilVisible(local, 160, scrollable: shelfScroll);
+        await _settleFiles(tester);
+        expect(local.hitTestable(), findsOneWidget);
+        expect(find.text('Unread local'), findsNothing);
+      }
+
       final favorites = find.widgetWithText(ChoiceChip, 'Favorites');
       expect(favorites.hitTestable(), findsOneWidget);
       await tester.tap(favorites);
       await _settleFiles(tester);
-      expect(find.text('Local novel shelf: scan incomplete'), findsOneWidget);
-      expect(find.text('Online novel shelf: scan incomplete'), findsNothing);
-      expect(find.text('Kept local'), findsOneWidget);
-      expect(find.text('Kept online'), findsOneWidget);
-      expect(find.text('Unread local'), findsNothing);
-      expect(find.text('Unread online'), findsNothing);
+      expect(find.text('Novel favorites'), findsOneWidget);
+      await assertKeptBooks();
       final progress = find.widgetWithText(ChoiceChip, 'Reading progress');
       expect(progress.hitTestable(), findsOneWidget);
       await tester.tap(progress);
       await _settleFiles(tester);
-      expect(find.text('Kept local'), findsOneWidget);
-      expect(find.text('Kept online'), findsOneWidget);
-      expect(find.text('Unread local'), findsNothing);
+      expect(find.text('Novel reading progress'), findsOneWidget);
+      await assertKeptBooks();
       await tester.tap(find.text('Comics'));
       await _settleFiles(tester);
       expect(find.text('Comics fixture'), findsOneWidget);
       await tester.tap(find.text('Novels'));
       await _settleFiles(tester);
       expect(find.text('Novel reading progress'), findsOneWidget);
-      expect(find.text('Local novel shelf: scan incomplete'), findsOneWidget);
-      expect(find.text('Kept local'), findsOneWidget);
-      expect(find.text('Kept online'), findsOneWidget);
+      await assertKeptBooks();
+      final savedLocal = (await store.scanBooks()).records;
+      final savedOnline = (await shelf.scanEntries()).records;
+      expect(savedLocal.length, 2);
+      expect(savedOnline.length, 2);
+      expect(savedLocal.singleWhere((book) => book.title == 'Kept local').page, 1);
+      expect(savedLocal.singleWhere((book) => book.title == 'Kept local').favorite, isTrue);
+      expect(savedOnline.singleWhere((entry) => entry.book.title == 'Kept online').page, 2);
+      expect(savedOnline.singleWhere((entry) => entry.book.title == 'Kept online').favorite, isTrue);
       expect(await damaged.readAsString(), '{damaged');
       expect(tester.takeException(), isNull);
     });

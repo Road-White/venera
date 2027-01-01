@@ -283,7 +283,8 @@ def run_integrated_novel_test(out, ref):
     wait_label(out, "new-17-detail", "Book details")
     tap_label(out, "new-18-add", "Add to bookshelf")
     wait_label(out, "new-19-added", "Added to bookshelf")
-    tap_label(out, "new-20-contents", "Table of contents")
+    # Android exposes ExpansionTile title together with its collapsed state.
+    tap_label(out, "new-20-contents", "Table of contents, Collapsed")
     tap_label(out, "new-21-load-toc", "Load chapters")
     tap_label(out, "new-22-toc-consent", "Continue")
     wait_label(out, "new-23-chapter", "CI Switch One")

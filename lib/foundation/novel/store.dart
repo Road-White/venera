@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:venera/foundation/novel/metadata_scan.dart';
 import 'package:venera/utils/io.dart' show FilePath, writeStringAtomic;
 
 /// A bounded, stable logical page. It is independent of font size and device
@@ -96,20 +97,31 @@ class NovelStore {
     final books = <NovelBook>[];
     await for (final entity in directory.list(followLinks: false)) {
       if (entity is! File || !entity.path.endsWith('.json')) continue;
-      final book = NovelBook.fromJson(
-        jsonDecode(await entity.readAsString()) as Map<String, dynamic>,
-      );
-      if (entity.path != _file(book.id, 'json').path) {
-        throw const FormatException('Book ID does not match metadata file');
-      }
-      books.add(book);
+      books.add(await _readMetadata(entity));
     }
-    books.sort((a, b) {
-      if (a.favorite != b.favorite) return a.favorite ? -1 : 1;
-      return a.title.toLowerCase().compareTo(b.title.toLowerCase());
-    });
+    books.sort(_compareBooks);
     return books;
   }
+
+  Future<NovelBook> _readMetadata(File file) async {
+    final book = NovelBook.fromJson(
+      jsonDecode(await file.readAsString()) as Map<String, dynamic>,
+    );
+    if (file.path != _file(book.id, 'json').path) {
+      throw const FormatException('Book ID does not match metadata file');
+    }
+    return book;
+  }
+
+  int _compareBooks(NovelBook a, NovelBook b) {
+    if (a.favorite != b.favorite) return a.favorite ? -1 : 1;
+    return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+  }
+
+  /// Partial, read-only result for a shelf that can display item diagnostics.
+  /// The existing listBooks API remains strict.
+  Future<NovelScanResult<NovelBook>> scanBooks() =>
+      scanNovelMetadata(directory, _readMetadata, _compareBooks);
 
   Future<NovelBook> importBook(String title, List<int> bytes) async {
     final text = decodeNovel(bytes);

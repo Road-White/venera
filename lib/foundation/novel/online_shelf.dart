@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:venera/foundation/novel/catalog.dart';
+import 'package:venera/foundation/novel/metadata_scan.dart';
 import 'package:venera/foundation/novel/online.dart';
 import 'package:venera/foundation/novel/opds_preview.dart';
 import 'package:venera/utils/io.dart' show FilePath, writeStringAtomic;
@@ -102,12 +103,18 @@ class OnlineShelfStore {
     await for (final entity in directory.list(followLinks: false)) {
       if (entity is File && entity.path.endsWith('.json')) entries.add(await _read(entity));
     }
-    entries.sort((a, b) {
-      if (a.favorite != b.favorite) return a.favorite ? -1 : 1;
-      return a.book.title.toLowerCase().compareTo(b.book.title.toLowerCase());
-    });
+    entries.sort(_compareEntries);
     return entries;
   }
+
+  int _compareEntries(OnlineShelfEntry a, OnlineShelfEntry b) {
+    if (a.favorite != b.favorite) return a.favorite ? -1 : 1;
+    return a.book.title.toLowerCase().compareTo(b.book.title.toLowerCase());
+  }
+
+  /// Partial, read-only result; keep list() strict for existing callers.
+  Future<NovelScanResult<OnlineShelfEntry>> scanEntries() =>
+      scanNovelMetadata(directory, _read, _compareEntries);
 
   Future<void> save(OnlineShelfEntry entry) async {
     final validated = OnlineShelfEntry.fromJson(entry.toJson());

@@ -69,3 +69,38 @@ python3 scripts/comic_reader_android_e2e.py android-test-output/comic-reader
 下一轮CI只允许在fresh专用AVD、实际Android唯一精确immersive三项资源ID/文本、可见同名唯一window与焦点、同窗系统日志、同Reader PID及即时重查证成立时点击一次Got it；保留前后XML/截图/窗口/日志，随后必须同PID真实Venera焦点并通过完整原页码+像素验证。实际旧XML已回放；window dump格式因旧artifact未保存当时dump，仅有合成正/负向模拟+真实日志，现场证据不足会安全失败。不改全局设置、不重复确认。额外只读核对fresh ROOT唯一测试册的3个原PNG及原copy cover bytes，正常release sandbox拒绝则记录NOT RUN（不放宽UI门槛）。
 
 本机完整Flutter136/136、mark-read变更分析无问题、Python E2E31/31（comic17）、readiness10/10，真实新head AVD待验证。
+
+### Fifth native run and next diagnostic
+
+Exact PR head `2783ca735ca64b2b23d2d3a6138bdb79550a0be4`, Android run
+[53116456554](https://github.com/Road-White/venera/actions/runs/53116456554),
+comic job 164485667829: **FAILED**. Artifact 18392812460 SHA-256
+`845538ec3f9ec720fa96ce450094acec49b2ee76478b04ccef368050bd19ec1b`.
+The synthetic archive and all three managed PNGs plus the copied original
+cover were byte-for-byte verified. The exact first-use OS fullscreen
+confirmation was acknowledged once; the same Venera PID then owned the
+focused window. Reader XML reported 1/3, but all nine center screenshot
+samples were white (255,255,255), instead of the known red (230,30,35),
+with a visible spinner. The earlier favorites null-setting TypeError did not
+recur. Actual frame delivery is not established, and later E2E steps are
+not yet verified. The independent PR30 native filesystem classification fix
+was tested A/B on Mac with real local PNG loading and PhotoView pixels:
+both versions rendered the same red pixels, despite only the new version
+classifying the file correctly. No shared Android root cause is proven.
+
+For the next disposable test APK only, enable
+`VENERA_COMIC_CI_DIAGNOSTICS=true` at build time. Ordinary builds leave
+the compile-time option false. With the option enabled, only the exact
+app-owned Android managed directory, generated title ComicCI plus twelve
+lowercase hexadecimal digits, and numbered PNG 1–3 are eligible. Logcat
+contains fixed page number and phase only, never path, URL, bytes, or
+source/comic IDs. The codec forwards the original frame metadata, frame
+requests, and disposal without extra frame requests or image listeners.
+A `chunk-listener-end` event can occur normally after stream closure and is
+not itself evidence of failed image loading. These traces distinguish the
+provider, file check/read, buffer, codec, and frame stages; they do not change
+or replace the Android page number and pixel acceptance gate. Local Flutter
+tests use the original synthetic PNG in a temporary directory through a
+scoped test IO override; both enabled and disabled builds must render the
+real RGB frame and wrong-directory input must emit no trace. The new native
+diagnostic is NOT RUN until exact-head hosted Android execution.

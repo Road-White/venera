@@ -23,7 +23,11 @@ printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=ci-test\nkeyPassword=%s\n' \
   "$secret_dir/test.p12" "$password" "$password" > android/key.properties
 unset password
 flutter pub get
-flutter build apk --release --no-pub
+if [[ "${VENERA_COMIC_CI_DIAGNOSTICS:-}" == true ]]; then
+  flutter build apk --release --no-pub --dart-define=VENERA_COMIC_CI_DIAGNOSTICS=true
+else
+  flutter build apk --release --no-pub
+fi
 sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?Android SDK path is not set}}"
 apksigner="$(find "$sdk/build-tools" -name apksigner -type f | sort -V | tail -1)"
 [[ -n "$apksigner" && -x "$apksigner" ]]

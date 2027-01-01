@@ -54,13 +54,21 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
     StreamController<ImageChunkEvent> chunkEvents,
     ImageDecoderCallback decode,
   ) async {
+    final diagnosticPage = comicCiDiagnostics ? comicCiDiagnosticPage : null;
     try {
+      if (diagnosticPage != null) {
+        comicCiTrace(diagnosticPage, 'load-start');
+      }
       int retryTime = 1;
 
       bool stop = false;
 
       chunkEvents.onCancel = () {
         stop = true;
+        if (diagnosticPage != null) {
+          // Stream subscription can end normally after close, too.
+          comicCiTrace(diagnosticPage, 'chunk-listener-end');
+        }
       };
 
       Uint8List? data;
@@ -103,11 +111,22 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
       }
 
       try {
+        if (diagnosticPage != null) {
+          comicCiTrace(diagnosticPage, 'buffer-start');
+        }
         final buffer = await ImmutableBuffer.fromUint8List(data);
-        return await decode(
+        if (diagnosticPage != null) {
+          comicCiTrace(diagnosticPage, 'codec-start');
+        }
+        final codec = await decode(
           buffer,
           getTargetSize: enableResize ? _getTargetSize : null,
         );
+        if (diagnosticPage != null) {
+          comicCiTrace(diagnosticPage, 'codec-ready');
+          return _ComicCiCodec(codec, diagnosticPage);
+        }
+        return codec;
       } catch (e) {
         await CacheManager().delete(this.key);
         if (data.length < 2 * 1024) {
@@ -125,6 +144,9 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
     } on _ImageLoadingStopException {
       rethrow;
     } catch (e, s) {
+      if (diagnosticPage != null) {
+        comicCiTrace(diagnosticPage, 'error');
+      }
       scheduleMicrotask(() {
         PaintingBinding.instance.imageCache.evict(key);
       });
@@ -139,6 +161,9 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
     StreamController<ImageChunkEvent> chunkEvents,
     void Function() checkStop,
   );
+
+  // Only ReaderImageProvider may opt in to the disposable CBZ trace.
+  String? get comicCiDiagnosticPage => null;
 
   String get key;
 
@@ -162,4 +187,44 @@ typedef FileDecoderCallback = Future<ui.Codec> Function(Uint8List);
 
 class _ImageLoadingStopException implements Exception {
   const _ImageLoadingStopException();
+}
+
+// Compile-time opt-in of disposable CI APKs; ordinary builds skip all tracing.
+const comicCiDiagnostics = bool.fromEnvironment('VENERA_COMIC_CI_DIAGNOSTICS');
+
+void comicCiTrace(String page, String phase) {
+  if (comicCiDiagnostics) {
+    debugPrint('VENERA_COMIC_DIAG page=$page phase=$phase');
+  }
+}
+
+// Keeps the existing image stream and forwards the codec's exact frame,
+// metadata and disposal to Flutter; no additional frame requests/listeners.
+class _ComicCiCodec implements ui.Codec {
+  _ComicCiCodec(this._codec, this._page);
+
+  final ui.Codec _codec;
+  final String _page;
+
+  @override
+  int get frameCount => _codec.frameCount;
+
+  @override
+  int get repetitionCount => _codec.repetitionCount;
+
+  @override
+  Future<FrameInfo> getNextFrame() async {
+    comicCiTrace(_page, 'frame-start');
+    try {
+      final frame = await _codec.getNextFrame();
+      comicCiTrace(_page, 'frame-done');
+      return frame;
+    } catch (_) {
+      comicCiTrace(_page, 'frame-error');
+      rethrow;
+    }
+  }
+
+  @override
+  void dispose() => _codec.dispose();
 }

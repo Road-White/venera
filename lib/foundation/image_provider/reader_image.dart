@@ -27,13 +27,37 @@ class ReaderImageProvider
   @override
   final bool enableResize;
 
+  // Match the exact app-owned Android directory and generated fixture title.
+  // Do not use source IDs, raw paths, or caller-provided page numbers in logs.
+  static final _ciFixturePath = RegExp(
+    r'^file:///(?:storage/emulated/0|sdcard)/Android/data/com\.github\.wgh136\.venera/files/local/ComicCI[0-9a-f]{12}/([1-3])\.png$',
+  );
+
+  @override
+  String? get comicCiDiagnosticPage {
+    if (!comicCiDiagnostics) return null;
+    final match = _ciFixturePath.firstMatch(imageKey);
+    if (match == null || match.end != imageKey.length) return null;
+    return match.group(1);
+  }
+
   @override
   Future<Uint8List> load(chunkEvents, checkStop) async {
     Uint8List? imageBytes;
     if (imageKey.startsWith('file://')) {
+      final diagnosticPage = comicCiDiagnostics ? comicCiDiagnosticPage : null;
       var file = File(imageKey);
+      if (diagnosticPage != null) {
+        comicCiTrace(diagnosticPage, 'exists-start');
+      }
       if (await file.exists()) {
+        if (diagnosticPage != null) {
+          comicCiTrace(diagnosticPage, 'read-start');
+        }
         imageBytes = await file.readAsBytes();
+        if (diagnosticPage != null) {
+          comicCiTrace(diagnosticPage, 'read-done');
+        }
       } else {
         throw "Error: File not found.";
       }

@@ -36,6 +36,8 @@ class NaviPane extends StatefulWidget {
     this.initialPage = 0,
     this.sectionKey,
     this.modeSelector,
+    this.compactModeHeader = false,
+    this.protectNestedRoutes = false,
     this.onPageChanged,
     required this.observer,
     required this.navigatorKey,
@@ -55,6 +57,8 @@ class NaviPane extends StatefulWidget {
   /// Distinct navigation sections retain their own selected tab.
   final Object? sectionKey;
   final Widget? modeSelector;
+  final bool compactModeHeader;
+  final bool protectNestedRoutes;
 
   final NaviObserver observer;
 
@@ -81,6 +85,37 @@ class NaviPaneState extends State<NaviPane>
   Widget? get modeSelector => widget.modeSelector;
 
   Object? get sectionKey => widget.sectionKey;
+
+  bool get compactModeHeader => widget.compactModeHeader;
+
+  bool get hasNestedRoute =>
+      (widget.navigatorKey.currentState?.canPop() ?? false) ||
+      (App.rootNavigatorKey.currentState?.canPop() ?? false);
+
+  Widget buildModeHeader({required bool mobile}) {
+    final selector = modeSelector!;
+    if (!mobile) return selector;
+    // Use equal side slots in both modes to keep the toggle centered in the
+    // same place. Novel mode uses the trailing slot for the shared settings.
+    return Material(
+      child: Row(
+        children: [
+          const SizedBox(width: 48),
+          Expanded(child: Center(child: selector)),
+          SizedBox(
+            width: 48,
+            child: compactModeHeader && widget.paneActions.isNotEmpty
+                ? IconButton(
+                    tooltip: widget.paneActions.single.label,
+                    icon: Icon(widget.paneActions.single.icon),
+                    onPressed: widget.paneActions.single.onTap,
+                  )
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
 
   set currentPage(int value) {
     if (value == _currentPage) return;
@@ -118,6 +153,9 @@ class NaviPaneState extends State<NaviPane>
   }
 
   void updatePage(int index) {
+    // The desktop side pane can remain visible even when the nested reader
+    // or a modal owns navigation. Do not bypass its PopScope via popUntil.
+    if (widget.protectNestedRoutes && hasNestedRoute) return;
     for (var listener in _naviItemTapListeners) {
       listener(index);
     }
@@ -703,9 +741,9 @@ class _NaviMainViewState extends State<_NaviMainView> {
         if (state.modeSelector != null)
           Padding(
             padding: EdgeInsets.only(top: context.padding.top),
-            child: state.modeSelector!,
+            child: state.buildModeHeader(mobile: shouldShowAppBar),
           ),
-        if (shouldShowAppBar)
+        if (shouldShowAppBar && !state.compactModeHeader)
           state.buildTop().paddingTop(state.modeSelector == null ? context.padding.top : 0),
         Expanded(
           child: MediaQuery.removePadding(

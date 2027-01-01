@@ -40,9 +40,16 @@ class _MainPageState extends State<MainPage> {
   late int _comicIndex;
   int _novelIndex = 0;
 
+  late final Future<bool> Function() _comicWorkspaceRequest;
+
+  bool get _hasNestedRoute =>
+      (_navigatorKey.currentState?.canPop() ?? false) ||
+      (App.rootNavigatorKey.currentState?.canPop() ?? false);
+
   int get index => _mode == ReaderMode.comics ? _comicIndex : _novelIndex;
 
   void to(Widget Function() widget, {bool preventDuplicate = false}) {
+    if (_mode == ReaderMode.novels && _hasNestedRoute) return;
     if (preventDuplicate && _observer.routes.isNotEmpty) {
       final page = widget();
       if ("/${page.runtimeType}" == _observer.routes.last.toString()) return;
@@ -56,6 +63,8 @@ class _MainPageState extends State<MainPage> {
     _observer = NaviObserver();
     _navigatorKey = GlobalKey();
     App.mainNavigatorKey = _navigatorKey;
+    _comicWorkspaceRequest = _requestComicWorkspace;
+    App.requestComicWorkspace = _comicWorkspaceRequest;
     final initial =
         int.tryParse(appdata.settings['initialPage'].toString()) ?? 0;
     _comicIndex = initial.clamp(0, 3).toInt();
@@ -66,6 +75,9 @@ class _MainPageState extends State<MainPage> {
   @override
   void dispose() {
     if (App.mainNavigatorKey == _navigatorKey) App.mainNavigatorKey = null;
+    if (App.requestComicWorkspace == _comicWorkspaceRequest) {
+      App.requestComicWorkspace = null;
+    }
     super.dispose();
   }
 
@@ -80,9 +92,19 @@ class _MainPageState extends State<MainPage> {
     if (mode == _mode) return;
     // The selector is displayed on the root pane only. Never pop an active
     // reader or an in-flight import dialog when changing workspace.
-    if (_navigatorKey.currentState?.canPop() ?? false) return;
+    if (_hasNestedRoute) return;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _mode = mode);
+  }
+
+  Future<bool> _requestComicWorkspace() async {
+    if (!mounted) return false;
+    if (_mode == ReaderMode.comics) return true;
+    if (_hasNestedRoute) return false;
+    _switchMode(ReaderMode.comics);
+    // Let the old novel workspace unmount before opening a comic route.
+    await WidgetsBinding.instance.endOfFrame;
+    return mounted && _mode == ReaderMode.comics && !_hasNestedRoute;
   }
 
   @override
@@ -93,6 +115,8 @@ class _MainPageState extends State<MainPage> {
     return NaviPane(
       initialPage: index,
       sectionKey: _mode,
+      compactModeHeader: novel,
+      protectNestedRoutes: novel,
       modeSelector: ReaderModeSelector(mode: _mode, onChanged: _switchMode),
       observer: _observer,
       navigatorKey: _navigatorKey,

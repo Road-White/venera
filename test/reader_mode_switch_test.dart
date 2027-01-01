@@ -4,10 +4,26 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:venera/foundation/app.dart';
+import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/novel/store.dart';
 import 'package:venera/pages/main_page.dart';
 import 'package:venera/pages/novel/novel_page.dart';
+import 'package:venera/pages/settings/settings_page.dart';
+import 'package:venera/utils/app_links.dart';
 import 'package:venera/utils/translations.dart';
+
+class _FixtureLinkSource implements ComicSource {
+  @override
+  String get key => 'reader_mode_fixture_link';
+
+  @override
+  LinkHandler get linkHandler =>
+      LinkHandler(['example.org'], (url) => Uri.parse(url).pathSegments.last);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 /// Wait on actual temporary-file I/O, rather than pretending fake time
 /// advances asynchronous filesystem operations.
@@ -111,6 +127,102 @@ void main() {
         saved.singleWhere((book) => book.title == 'Fixture kept').favorite,
         true,
       );
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testWidgets('desktop nested routes and comic deep links respect novel mode', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('venera-mode-routes-');
+      addTearDown(() => dir.delete(recursive: true));
+      final store = NovelStore(dir);
+      await store.importBook(
+        'Original route book',
+        utf8.encode('Test chapter'),
+      );
+      final source = _FixtureLinkSource();
+      ComicSourceManager().add(source);
+      addTearDown(() => ComicSourceManager().remove(source.key));
+      tester.view.physicalSize = const Size(1440, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: App.rootNavigatorKey,
+          home: MainPage(
+            novelStore: store,
+            comicPages: const [
+              Text('Comic root fixture'),
+              Text('Comic favorite fixture'),
+              Text('Comic explore fixture'),
+              Text('Comic category fixture'),
+            ],
+          ),
+        ),
+      );
+      await settle(tester);
+      await tester.tap(find.text('Novels'));
+      await settle(tester);
+      await tester.tap(find.text('Original route book'));
+      await settle(tester);
+      expect(find.byType(NovelReaderPage), findsOneWidget);
+      await tester.tap(find.text('Sources').hitTestable());
+      await settle(tester);
+      expect(find.byType(NovelReaderPage), findsOneWidget);
+      await tester.tap(find.text('Settings').hitTestable());
+      await settle(tester);
+      expect(find.byType(SettingsPage), findsNothing);
+      var linkPages = 0;
+      Widget fakeComic(String id, String key) {
+        linkPages++;
+        expect(id, '42');
+        expect(key, source.key);
+        return const Scaffold(body: Text('Synthetic comic link page'));
+      }
+
+      final uri = Uri.parse('https://example.org/comic/42');
+      expect(await handleAppLink(uri, comicPageBuilder: fakeComic), false);
+      expect(linkPages, 0);
+      expect(find.byType(NovelReaderPage), findsOneWidget);
+      await tester.pageBack();
+      await settle(tester);
+      expect(find.text('Novel library'), findsOneWidget);
+      await tester.tap(find.text('Settings').hitTestable());
+      await settle(tester);
+      expect(find.byType(SettingsPage), findsOneWidget);
+      await tester.tap(find.text('Sources').hitTestable());
+      await settle(tester);
+      expect(find.byType(SettingsPage), findsOneWidget);
+      App.mainNavigatorKey!.currentState!.maybePop();
+      await settle(tester);
+      expect(find.text('Novel library'), findsOneWidget);
+      await tester.tap(find.text('Sources').hitTestable());
+      await settle(tester);
+      expect(find.text('Novel sources'), findsOneWidget);
+      expect(find.byTooltip('Back'), findsNothing);
+      await tester.tap(find.byTooltip('Import source URL'));
+      await settle(tester);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(await handleAppLink(uri, comicPageBuilder: fakeComic), false);
+      expect(linkPages, 0);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await settle(tester);
+      final opened = handleAppLink(uri, comicPageBuilder: fakeComic);
+      await settle(tester);
+      expect(await opened, true);
+      expect(linkPages, greaterThan(0));
+      expect(find.text('Synthetic comic link page'), findsOneWidget);
+      App.mainNavigatorKey!.currentState!.maybePop();
+      await settle(tester);
+      expect(find.text('Comic root fixture'), findsOneWidget);
+      expect(find.text('Novel sources'), findsNothing);
+      await tester.tap(find.text('Novels'));
+      await settle(tester);
+      expect(find.text('Novel sources'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

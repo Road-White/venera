@@ -203,11 +203,14 @@ class _SettingsPageState extends State<SettingsPage> {
         child: Row(children: [
           Icon(icons[id]),
           const SizedBox(width: 16),
-          Text(
-            name,
-            style: ts.s16,
+          Expanded(
+            child: Text(
+              name,
+              style: ts.s16,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
-          const Spacer(),
           if (selected) const Icon(Icons.arrow_right)
         ]),
       );

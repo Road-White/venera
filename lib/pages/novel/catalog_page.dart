@@ -29,6 +29,7 @@ class NovelCatalogPage extends StatefulWidget {
 class _NovelCatalogPageState extends State<NovelCatalogPage> {
   var _sources = <NovelSourceDescriptor>[];
   bool _busy = true;
+  bool _confirmingRemoval = false;
   bool _removalFailed = false;
   String? _error;
   String? _actionError;
@@ -154,6 +155,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
     if (_busy) return;
     setState(() {
       _busy = true;
+      _confirmingRemoval = true;
       _actionError = null;
       _removalFailed = false;
     });
@@ -174,6 +176,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
         ),
       );
       if (!mounted || confirmed != true) return;
+      setState(() => _confirmingRemoval = false);
       final removed = await widget.store.remove(source);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(removed
@@ -186,6 +189,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
         _actionError = error.toString();
       });
     } finally {
+      if (mounted) setState(() => _confirmingRemoval = false);
       await _load();
     }
   }
@@ -270,7 +274,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
         Text(_label(context,
           'Importing descriptors does not connect to any source. Reviewed sources can be browsed online after confirmation.',
           '导入配置不会连接任何来源。已复核的来源可以在确认后在线浏览。')),
-        if (_busy) const LinearProgressIndicator(),
+        if (_busy && !_confirmingRemoval) const LinearProgressIndicator(),
         if (_error != null) Text(_error!),
         if (_actionError != null) Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),

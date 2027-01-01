@@ -191,10 +191,10 @@ class HistoryManager with ChangeNotifier {
   int get length => _db.select("select count(*) from history;").first[0] as int;
 
   /// Cache of history ids. Improve the performance of find operation.
-  Map<String, bool>? _cachedHistoryIds;
+  Set<ComicID>? _cachedHistoryIds;
 
   /// Cache records recently modified by the app. Improve the performance of listeners.
-  final cachedHistories = <String, History>{};
+  final cachedHistories = <ComicID, History>{};
 
   bool isInitialized = false;
 
@@ -204,30 +204,119 @@ class HistoryManager with ChangeNotifier {
     }
     _db = sqlite3.open("${App.dataPath}/history.db");
 
+    try {
+      _initializeHistoryTable();
+      ImageFavoriteManager().init();
+      isInitialized = true;
+    } catch (_) {
+      _db.dispose();
+      rethrow;
+    }
+    _cachedHistoryIds = null;
+    cachedHistories.clear();
+    notifyListeners();
+  }
+
+  static const _historyColumns =
+      'id, title, subtitle, cover, time, type, ep, page, readEpisode, '
+      'max_page, chapter_group';
+
+  void _createHistoryTable(String table) {
     _db.execute("""
-        create table if not exists history  (
-          id text primary key,
+        create table $table (
+          id text not null,
           title text,
           subtitle text,
           cover text,
           time int,
-          type int,
+          type int not null,
           ep int,
           page int,
           readEpisode text,
           max_page int,
-          chapter_group int
+          chapter_group int,
+          primary key (id, type)
         );
       """);
+  }
 
-    var columns = _db.select("PRAGMA table_info(history);");
-    if (!columns.any((element) => element["name"] == "chapter_group")) {
-      _db.execute("alter table history add column chapter_group int;");
+  void _initializeHistoryTable() {
+    _db.execute('BEGIN IMMEDIATE;');
+    try {
+      final columns = _db.select('PRAGMA table_xinfo(history);');
+      if (columns.isEmpty) {
+        _createHistoryTable('history');
+      } else {
+        final primaryKey = [
+          for (final column in columns)
+            if ((column['pk'] as int) > 0) column,
+        ]..sort((a, b) => (a['pk'] as int).compareTo(b['pk'] as int));
+        final keys = primaryKey.map((row) => row['name']).toList();
+        if (listEquals(keys, ['id'])) {
+          // Old builds stored only one row per id. Preserve every existing row
+          // and its fields; do not invent historical records already replaced.
+          final hasGroup = columns.any((c) => c['name'] == 'chapter_group');
+          final expectedColumns = _historyColumns.split(', ').toSet();
+          if (!hasGroup) expectedColumns.remove('chapter_group');
+          final existingColumns =
+              columns.map((c) => c['name'] as String).toSet();
+          if (!setEquals(existingColumns, expectedColumns)) {
+            throw StateError('Unsupported legacy history columns');
+          }
+          // The app has only the implicit primary-key index for this table.
+          // Refuse unknown custom schema rather than silently dropping it.
+          final extensions = _db.select(
+            "SELECT name FROM sqlite_master WHERE tbl_name = 'history' "
+            "AND type IN ('index', 'trigger') AND sql IS NOT NULL;",
+          );
+          final additionalIndexes = _db.select(
+            "SELECT name FROM pragma_index_list('history') WHERE origin != 'pk';",
+          );
+          if (extensions.isNotEmpty || additionalIndexes.isNotEmpty) {
+            throw StateError('Unsupported legacy history indexes or triggers');
+          }
+          final relations = _db.select(
+            "SELECT m.name FROM sqlite_master AS m, "
+            "pragma_foreign_key_list(m.name) AS f "
+            "WHERE m.type = 'table' AND "
+            "(m.name = 'history' OR f.\"table\" = 'history');",
+          );
+          if (relations.isNotEmpty) {
+            throw StateError('Unsupported legacy history foreign keys');
+          }
+          const replacement = 'history_venera_type_migration';
+          _createHistoryTable(replacement);
+          final projection = hasGroup
+              ? _historyColumns
+              : 'id, title, subtitle, cover, time, type, ep, page, '
+                  'readEpisode, max_page, NULL';
+          _db.execute(
+            'INSERT INTO $replacement ($_historyColumns) '
+            'SELECT $projection FROM history;',
+          );
+          final before = _db.select('SELECT count(*) FROM history;').first[0];
+          final after = _db
+              .select('SELECT count(*) FROM $replacement;')
+              .first[0];
+          if (before != after) {
+            throw StateError('History migration count mismatch');
+          }
+          _db.execute('DROP TABLE history;');
+          _db.execute('ALTER TABLE $replacement RENAME TO history;');
+        } else if (listEquals(keys, ['id', 'type'])) {
+          if (!columns.any((c) => c['name'] == 'chapter_group')) {
+            _db.execute('ALTER TABLE history ADD COLUMN chapter_group int;');
+          }
+        } else {
+          // Unknown schema: do not replace or discard it.
+          throw StateError('Unsupported history primary key');
+        }
+      }
+      _db.execute('COMMIT;');
+    } catch (_) {
+      _db.execute('ROLLBACK;');
+      rethrow;
     }
-
-    notifyListeners();
-    ImageFavoriteManager().init();
-    isInitialized = true;
   }
 
   static const _insertHistorySql = """
@@ -263,14 +352,17 @@ class HistoryManager with ChangeNotifier {
     }
 
     _haveAsyncTask = true;
-    await _addHistoryAsync(_db.handle.address, newItem);
-    _haveAsyncTask = false;
+    try {
+      await _addHistoryAsync(_db.handle.address, newItem);
+    } finally {
+      _haveAsyncTask = false;
+    }
     if (_cachedHistoryIds == null) {
       updateCache();
     } else {
-      _cachedHistoryIds![newItem.id] = true;
+      _cachedHistoryIds!.add(ComicID(newItem.type, newItem.id));
     }
-    cachedHistories[newItem.id] = newItem;
+    cachedHistories[ComicID(newItem.type, newItem.id)] = newItem;
     if (cachedHistories.length > 10) {
       cachedHistories.remove(cachedHistories.keys.first);
     }
@@ -297,9 +389,9 @@ class HistoryManager with ChangeNotifier {
     if (_cachedHistoryIds == null) {
       updateCache();
     } else {
-      _cachedHistoryIds![newItem.id] = true;
+      _cachedHistoryIds!.add(ComicID(newItem.type, newItem.id));
     }
-    cachedHistories[newItem.id] = newItem;
+    cachedHistories[ComicID(newItem.type, newItem.id)] = newItem;
     if (cachedHistories.length > 10) {
       cachedHistories.remove(cachedHistories.keys.first);
     }
@@ -347,15 +439,17 @@ void clearUnfavoritedHistory() {
   }
 
   void updateCache() {
-    _cachedHistoryIds = {};
+    _cachedHistoryIds = <ComicID>{};
     var res = _db.select("""
-        select id from history;
+        select id, type from history;
       """);
     for (var element in res) {
-      _cachedHistoryIds![element["id"] as String] = true;
+      _cachedHistoryIds!.add(
+        ComicID(ComicType(element['type'] as int), element['id'] as String),
+      );
     }
     for (var key in cachedHistories.keys.toList()) {
-      if (!_cachedHistoryIds!.containsKey(key)) {
+      if (!_cachedHistoryIds!.contains(key)) {
         cachedHistories.remove(key);
       }
     }
@@ -365,11 +459,12 @@ void clearUnfavoritedHistory() {
     if (_cachedHistoryIds == null) {
       updateCache();
     }
-    if (!_cachedHistoryIds!.containsKey(id)) {
+    final key = ComicID(type, id);
+    if (!_cachedHistoryIds!.contains(key)) {
       return null;
     }
-    if (cachedHistories.containsKey(id)) {
-      return cachedHistories[id];
+    if (cachedHistories.containsKey(key)) {
+      return cachedHistories[key];
     }
 
     var res = _db.select("""
@@ -410,6 +505,8 @@ void clearUnfavoritedHistory() {
 
   void close() {
     isInitialized = false;
+    _cachedHistoryIds = null;
+    cachedHistories.clear();
     _db.dispose();
   }
 

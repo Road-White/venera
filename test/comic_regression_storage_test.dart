@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
 import 'package:venera/foundation/comic_type.dart';
@@ -124,6 +125,156 @@ void main() {
       dir.deleteSync(recursive: true);
     }
   });
+
+  for (final withGroup in [false, true]) {
+    test('legacy history migration preserves all fields (group=$withGroup)',
+        () async {
+      final dir = Directory.systemTemp.createTempSync('comic-migration-');
+      App.dataPath = dir.path;
+      final path = '${dir.path}/history.db';
+      final db = sqlite3.open(path);
+      db.execute("""
+        create table history (
+          id text primary key, title text, subtitle text, cover text,
+          time int, type int, ep int, page int, readEpisode text,
+          max_page int ${withGroup ? ', chapter_group int' : ''}
+        );
+      """);
+      final previous = [
+        'legacy', '原有记录', '作者', 'fixture.png', 1234, 101, 2, 4,
+        '1,3-2', 6, if (withGroup) 3,
+      ];
+      db.execute(
+        'insert into history values(${List.filled(previous.length, '?').join(',')});',
+        previous,
+      );
+      db.execute('PRAGMA user_version = 7;');
+      db.execute('create table unrelated_fixture (value text);');
+      db.execute("insert into unrelated_fixture values ('preserved');");
+      db.dispose();
+      final manager = HistoryManager();
+      try {
+        await manager.init();
+        final saved = manager.find('legacy', const ComicType(101))!;
+        expect(saved.title, '原有记录');
+        expect(saved.subtitle, '作者');
+        expect(saved.cover, 'fixture.png');
+        expect(saved.time.millisecondsSinceEpoch, 1234);
+        expect(saved.ep, 2);
+        expect(saved.page, 4);
+        expect(saved.maxPage, 6);
+        expect(saved.readEpisode, {'1', '3-2'});
+        expect(saved.group, withGroup ? 3 : null);
+        await manager.addHistoryAsync(syntheticHistory(
+          type: const ComicType(202),
+          id: 'legacy',
+          title: '另一本',
+          ep: 4,
+          page: 5,
+        ));
+        expect(manager.getAll(), hasLength(2));
+        manager.close();
+        await manager.init();
+        expect(manager.find('legacy', const ComicType(101))?.page, 4);
+        expect(manager.find('legacy', const ComicType(202))?.page, 5);
+        manager.remove('legacy', const ComicType(101));
+        expect(manager.find('legacy', const ComicType(101)), isNull);
+        expect(manager.find('legacy', const ComicType(202))?.page, 5);
+        manager.close();
+        final verified = sqlite3.open(path);
+        try {
+          final keys = verified.select('PRAGMA table_info(history);')
+              .where((row) => (row['pk'] as int) > 0).map((r) => r['name']);
+          expect(keys, ['id', 'type']);
+          expect(verified.select('SELECT value FROM unrelated_fixture;').single[0],
+              'preserved');
+          expect(verified.select('SELECT count(*) FROM history;').single[0], 1);
+          expect(verified.select('PRAGMA user_version;').single[0], 7);
+        } finally {
+          verified.dispose();
+        }
+      } finally {
+        if (manager.isInitialized) manager.close();
+        HistoryManager.cache = null;
+        dir.deleteSync(recursive: true);
+      }
+    });
+  }
+
+  test('invalid legacy key rolls back without discarding old data', () async {
+    final dir = Directory.systemTemp.createTempSync('comic-rollback-');
+    App.dataPath = dir.path;
+    final path = '${dir.path}/history.db';
+    final db = sqlite3.open(path);
+    db.execute("""
+      create table history (
+        id text primary key, title text, subtitle text, cover text,
+        time int, type int, ep int, page int, readEpisode text, max_page int
+      );
+    """);
+    db.execute("insert into history values('legacy','保留','','',1,NULL,1,1,'',1);");
+    db.dispose();
+    final manager = HistoryManager();
+    try {
+      await expectLater(manager.init(), throwsA(isA<SqliteException>()));
+      expect(manager.isInitialized, isFalse);
+      final reopened = sqlite3.open(path);
+      try {
+        expect(reopened.select("select title from history;").single[0], '保留');
+        expect(reopened.select('PRAGMA table_info(history);')
+          .where((row) => (row['pk'] as int) > 0).map((row) => row['name']),
+          ['id']);
+        expect(reopened.select("select name from sqlite_master where name='history_venera_type_migration';"), isEmpty);
+      } finally {
+        reopened.dispose();
+      }
+    } finally {
+      if (manager.isInitialized) manager.close();
+      HistoryManager.cache = null;
+      dir.deleteSync(recursive: true);
+    }
+  });
+
+  for (final extension in [
+    'alter table history add column unknown_data text',
+    'create index custom_history on history(type)',
+    'create table dependent (id text references history(id))',
+  ]) {
+    test('unknown legacy schema refuses migration: $extension', () async {
+      final dir = Directory.systemTemp.createTempSync('comic-schema-');
+      App.dataPath = dir.path;
+      final path = '${dir.path}/history.db';
+      final db = sqlite3.open(path);
+      db.execute("""
+        create table history (
+          id text primary key, title text, subtitle text, cover text,
+          time int, type int, ep int, page int, readEpisode text, max_page int
+        );
+      """);
+      db.execute("insert into history values('legacy','保留','','',1,101,1,1,'',1);");
+      db.execute(extension);
+      final before = db.select('select sql from sqlite_master where sql is not null order by name;')
+          .map((r) => r['sql']).toList();
+      db.dispose();
+      final manager = HistoryManager();
+      try {
+        await expectLater(manager.init(), throwsStateError);
+        expect(manager.isInitialized, isFalse);
+        final reopened = sqlite3.open(path);
+        try {
+          expect(reopened.select('select title from history;').single[0], '保留');
+          expect(reopened.select('select sql from sqlite_master where sql is not null order by name;')
+            .map((r) => r['sql']).toList(), before);
+        } finally {
+          reopened.dispose();
+        }
+      } finally {
+        if (manager.isInitialized) manager.close();
+        HistoryManager.cache = null;
+        dir.deleteSync(recursive: true);
+      }
+    });
+  }
 
   test('CBZ metadata preserves Unicode and explicit chapter page spans', () {
     final original = ComicMetaData(

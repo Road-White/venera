@@ -467,6 +467,8 @@ class NovelReaderPage extends StatefulWidget {
     required this.onProgress,
     this.previousChapter,
     this.nextChapter,
+    this.currentSourceName,
+    this.onChooseSource,
   });
   final String title;
   final List<String> pages;
@@ -474,6 +476,8 @@ class NovelReaderPage extends StatefulWidget {
   final Future<void> Function(int) onProgress;
   final VoidCallback? previousChapter;
   final VoidCallback? nextChapter;
+  final String? currentSourceName;
+  final Future<void> Function()? onChooseSource;
 
   @override
   State<NovelReaderPage> createState() => _NovelReaderPageState();
@@ -500,6 +504,21 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
       }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _chooseSource() async {
+    if (_saving || widget.onChooseSource == null) return;
+    setState(() => _saving = true);
+    try {
+      await widget.onChooseSource!();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_label(context, 'Could not switch source. Your current reading position was kept.',
+          '未能换源，已保留当前阅读位置。')),
+      ));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -543,6 +562,18 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
         ),
         body: Column(
           children: [
+            if (widget.onChooseSource != null)
+              Padding(padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(children: [
+                  Expanded(child: Text(widget.currentSourceName ?? '',
+                    maxLines: 2, overflow: TextOverflow.ellipsis)),
+                  TextButton.icon(
+                    onPressed: _saving ? null : _chooseSource,
+                    icon: const Icon(Icons.swap_horiz),
+                    label: Text(_label(context, 'Choose source', '选择书源')),
+                  ),
+                ]),
+              ),
             Expanded(
               child: SingleChildScrollView(
                 key: ValueKey(_page),

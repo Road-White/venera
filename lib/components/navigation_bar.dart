@@ -80,6 +80,8 @@ class NaviPaneState extends State<NaviPane>
 
   Widget? get modeSelector => widget.modeSelector;
 
+  Object? get sectionKey => widget.sectionKey;
+
   set currentPage(int value) {
     if (value == _currentPage) return;
     _currentPage = value;
@@ -710,6 +712,9 @@ class _NaviMainViewState extends State<_NaviMainView> {
             context: context,
             removeTop: shouldShowAppBar || state.modeSelector != null,
             child: AnimatedSwitcher(
+              // Immediately dispose the previous workspace so its page and
+              // navigation listeners cannot process the other mode's tabs.
+              key: ValueKey(state.sectionKey),
               duration: _fastAnimationDuration,
               child: state.buildMainViewContent(),
             ),

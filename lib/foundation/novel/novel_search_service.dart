@@ -52,6 +52,27 @@ class NovelDiscoveryService {
     this.remoteSearch = _search,
   });
 
+  static int _active = 0;
+  static final _waiters = <Completer<void>>[];
+
+  static Future<void> _acquire() async {
+    if (_active < 4) {
+      _active++;
+      return;
+    }
+    final waiter = Completer<void>();
+    _waiters.add(waiter);
+    await waiter.future;
+  }
+
+  static void _release() {
+    if (_waiters.isNotEmpty) {
+      _waiters.removeAt(0).complete(); // transfer existing permit
+    } else {
+      _active--;
+    }
+  }
+
   final NovelBooksLoader booksLoader;
   final NovelPreviewLoader previewLoader;
   final NovelRemoteSearch remoteSearch;
@@ -76,8 +97,9 @@ class NovelDiscoveryService {
       while (isCurrent() && next < eligible.length) {
         final index = next++;
         final source = eligible[index];
+        await _acquire();
         try {
-          if (!await stillPresent(source) || !isCurrent() ||
+          if (!isCurrent() || !await stillPresent(source) || !isCurrent() ||
               !supportsNovelDiscovery(source)) continue;
           if (source.format == 'chapter-json') {
             final books = await booksLoader(source);
@@ -85,10 +107,14 @@ class NovelDiscoveryService {
           } else {
             final preview = await previewLoader(source);
             if (!isCurrent()) return;
-            final remote = terms != null && preview.searchEndpoint != null;
-            if (remote && (!await stillPresent(source) ||
-                !isCurrent() || !supportsNovelDiscovery(source))) continue;
-            final data = remote ? await remoteSearch(source, preview, terms) : preview;
+            var remote = false;
+            var data = preview;
+            if (terms != null && preview.searchEndpoint != null) {
+              if (!await stillPresent(source) || !isCurrent() ||
+                  !supportsNovelDiscovery(source)) continue;
+              data = await remoteSearch(source, preview, terms);
+              remote = true;
+            }
             if (isCurrent()) results[index] = NovelSourceBooks(source,
               publications: data.publications,
               remoteMatches: remote, truncated: data.truncated);
@@ -96,6 +122,8 @@ class NovelDiscoveryService {
         } catch (_) {
           // Do not surface raw remote exceptions (which may include a query).
           if (isCurrent()) results[index] = NovelSourceBooks(source, failed: true);
+        } finally {
+          _release();
         }
       }
     }

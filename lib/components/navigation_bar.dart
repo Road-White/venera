@@ -34,6 +34,8 @@ class NaviPane extends StatefulWidget {
     required this.paneActions,
     required this.pageBuilder,
     this.initialPage = 0,
+    this.sectionKey,
+    this.modeSelector,
     this.onPageChanged,
     required this.observer,
     required this.navigatorKey,
@@ -49,6 +51,10 @@ class NaviPane extends StatefulWidget {
   final void Function(int index)? onPageChanged;
 
   final int initialPage;
+
+  /// Distinct navigation sections retain their own selected tab.
+  final Object? sectionKey;
+  final Widget? modeSelector;
 
   final NaviObserver observer;
 
@@ -71,6 +77,8 @@ class NaviPaneState extends State<NaviPane>
   late int _currentPage = widget.initialPage;
 
   int get currentPage => _currentPage;
+
+  Widget? get modeSelector => widget.modeSelector;
 
   set currentPage(int value) {
     if (value == _currentPage) return;
@@ -133,6 +141,15 @@ class NaviPaneState extends State<NaviPane>
     );
     widget.observer.addListener(onNavigatorStateChange);
     super.initState();
+  }
+
+  @override
+  void didUpdateWidget(covariant NaviPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sectionKey != widget.sectionKey) {
+      _currentPage = widget.initialPage;
+      mainViewUpdateHandler?.call();
+    }
   }
 
   @override
@@ -271,11 +288,14 @@ class NaviPaneState extends State<NaviPane>
         width: double.infinity,
         child: Row(
           children: [
-            Text(
-              widget.paneItems[currentPage].label,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            Expanded(
+              child: Text(
+                widget.paneItems[currentPage].label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
             ),
-            const Spacer(),
             for (var action in widget.paneActions)
               Tooltip(
                 message: action.label,
@@ -407,7 +427,7 @@ class _SideNaviWidget extends StatelessWidget {
         ),
         child: showTitle
             ? Row(
-                children: [icon, const SizedBox(width: 12), Text(entry.label)],
+                children: [icon, const SizedBox(width: 12), Expanded(child: Text(entry.label, maxLines: 1, overflow: TextOverflow.ellipsis))],
               )
             : Align(alignment: Alignment.centerLeft, child: icon),
       ),
@@ -438,7 +458,7 @@ class _PaneActionWidget extends StatelessWidget {
         height: 38,
         child: showTitle
             ? Row(
-                children: [icon, const SizedBox(width: 12), Text(entry.label)],
+                children: [icon, const SizedBox(width: 12), Expanded(child: Text(entry.label, maxLines: 1, overflow: TextOverflow.ellipsis))],
               )
             : Align(alignment: Alignment.centerLeft, child: icon),
       ),
@@ -504,14 +524,19 @@ class _SingleBottomNaviWidgetState extends State<_SingleBottomNaviWidget>
     return AnimatedBuilder(
       animation: CurvedAnimation(parent: controller, curve: Curves.ease),
       builder: (context, child) {
-        return MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (details) => setState(() => isHovering = true),
-          onExit: (details) => setState(() => isHovering = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: widget.onTap,
-            child: buildContent(),
+        return Semantics(
+          label: widget.entry.label,
+          button: true,
+          selected: widget.enabled,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (details) => setState(() => isHovering = true),
+            onExit: (details) => setState(() => isHovering = false),
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: widget.onTap,
+              child: buildContent(),
+            ),
           ),
         );
       },
@@ -673,11 +698,17 @@ class _NaviMainViewState extends State<_NaviMainView> {
     var shouldShowAppBar = state.controller.value < 2;
     return Column(
       children: [
-        if (shouldShowAppBar) state.buildTop().paddingTop(context.padding.top),
+        if (state.modeSelector != null)
+          Padding(
+            padding: EdgeInsets.only(top: context.padding.top),
+            child: state.modeSelector!,
+          ),
+        if (shouldShowAppBar)
+          state.buildTop().paddingTop(state.modeSelector == null ? context.padding.top : 0),
         Expanded(
           child: MediaQuery.removePadding(
             context: context,
-            removeTop: shouldShowAppBar,
+            removeTop: shouldShowAppBar || state.modeSelector != null,
             child: AnimatedSwitcher(
               duration: _fastAnimationDuration,
               child: state.buildMainViewContent(),

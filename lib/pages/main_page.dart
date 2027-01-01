@@ -16,6 +16,7 @@ import 'favorites/favorites_page.dart';
 import 'home_page.dart';
 import 'novel/catalog_page.dart';
 import 'novel/novel_page.dart';
+import 'novel/novel_widgets.dart';
 
 enum ReaderMode { comics, novels }
 
@@ -39,6 +40,7 @@ class _MainPageState extends State<MainPage> {
   ReaderMode _mode = ReaderMode.comics;
   late int _comicIndex;
   int _novelIndex = 0;
+  NovelShelfView _shelfView = NovelShelfView.library;
 
   late final Future<bool> Function() _comicWorkspaceRequest;
 
@@ -144,22 +146,17 @@ class _MainPageState extends State<MainPage> {
           ),
         ] else ...[
           PaneItemEntry(
+            label: label('Home', '主页面'),
+            icon: Icons.home_outlined,
+            activeIcon: Icons.home,
+          ),
+          PaneItemEntry(
             label: label('Bookshelf', '书架'),
             icon: Icons.menu_book_outlined,
             activeIcon: Icons.menu_book,
           ),
           PaneItemEntry(
-            label: label('Favorites', '收藏'),
-            icon: Icons.star_border,
-            activeIcon: Icons.star,
-          ),
-          PaneItemEntry(
-            label: label('Reading progress', '阅读进度'),
-            icon: Icons.history,
-            activeIcon: Icons.history,
-          ),
-          PaneItemEntry(
-            label: label('Sources', '书源'),
+            label: label('Source management', '书源管理'),
             icon: Icons.list_alt_outlined,
             activeIcon: Icons.list_alt,
           ),
@@ -189,19 +186,87 @@ class _MainPageState extends State<MainPage> {
       ],
       pageBuilder: (index) {
         if (!novel) return (widget.comicPages ?? _comicPages)[index];
-        if (index == 3) {
+        if (index == 0) {
+          return const _NovelHomeEntry();
+        }
+        if (index == 2) {
           return NovelCatalogPage(
             key: const ValueKey('novel-sources'),
             store: NovelCatalogStore(_novelStore.directory),
             bookStore: _novelStore,
           );
         }
-        return NovelLibraryPage(
-          key: ValueKey('novel-shelf-$index'),
-          store: _novelStore,
-          view: NovelShelfView.values[index],
+        return StatefulBuilder(
+          key: const ValueKey('novel-bookshelf'),
+          builder: (context, setShelfState) => Column(
+            children: [
+            Material(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  children: [
+                    for (final view in NovelShelfView.values)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(switch (view) {
+                            NovelShelfView.library => label('All books', '全部'),
+                            NovelShelfView.favorites => label('Favorites', '收藏'),
+                            NovelShelfView.progress => label('Reading progress', '阅读进度'),
+                          }),
+                          selected: _shelfView == view,
+                          onSelected: (selected) {
+                            if (selected && view != _shelfView) {
+                              FocusManager.instance.primaryFocus?.unfocus();
+                              setShelfState(() => _shelfView = view);
+                            }
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Expanded(
+              child: NovelLibraryPage(
+                key: ValueKey('novel-shelf-${_shelfView.name}'),
+                store: _novelStore,
+                view: _shelfView,
+              ),
+            ),
+            ],
+          ),
         );
       },
+    );
+  }
+}
+
+/// Lightweight entry until the integrated discovery surface is attached.
+class _NovelHomeEntry extends StatelessWidget {
+  const _NovelHomeEntry();
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    return Scaffold(
+      appBar: novelAppbar(context, Text(zh ? '小说主页' : 'Novel home')),
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          ListTile(
+            leading: const Icon(Icons.menu_book_outlined),
+            title: Text(zh ? '打开书架' : 'Open bookshelf'),
+            onTap: () => NaviPane.of(context).updatePage(1),
+          ),
+          ListTile(
+            leading: const Icon(Icons.list_alt),
+            title: Text(zh ? '浏览在线书源' : 'Browse online sources'),
+            onTap: () => NaviPane.of(context).updatePage(2),
+          ),
+        ],
+      ),
     );
   }
 }

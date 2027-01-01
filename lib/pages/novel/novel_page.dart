@@ -2,6 +2,7 @@ import 'package:venera/pages/novel/text_search_page.dart';
 import 'package:flutter/material.dart';
 import 'package:venera/pages/novel/novel_widgets.dart';
 import 'package:venera/foundation/novel/store.dart';
+import 'package:venera/foundation/novel/metadata_scan.dart';
 import 'package:venera/foundation/novel/catalog.dart';
 import 'package:venera/foundation/novel/online.dart';
 import 'package:venera/foundation/novel/online_shelf.dart';
@@ -29,7 +30,9 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
   OnlineShelfStore get _shelf => OnlineShelfStore(widget.store.directory);
   String _query = '';
   bool _busy = true;
-  String? _error;
+  List<NovelScanIssue> _localIssues = [];
+  List<NovelScanIssue> _onlineIssues = [];
+  int _reloadGeneration = 0;
 
   @override
   void initState() {
@@ -37,17 +40,59 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
     _reload();
   }
 
-  Future<void> _reload() async {
+  Future<NovelScanResult<T>> _scan<T>(
+    Future<NovelScanResult<T>> Function() scan,
+  ) async {
     try {
-      final books = await widget.store.listBooks();
-      if (mounted) setState(() { _books = books; _error = null; });
-      final online = await _shelf.list();
-      if (mounted) setState(() => _online = online);
-    } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      return await scan();
+    } catch (_) {
+      // A failure outside the per-record scanner must never prevent the
+      // other shelf from loading. Do not expose raw file paths or values.
+      return NovelScanResult<T>([], const [
+        NovelScanIssue(NovelScanIssueKind.directoryUnreadable),
+      ]);
     }
+  }
+
+  Future<void> _reload() async {
+    if (!mounted) return;
+    final generation = ++_reloadGeneration;
+    setState(() => _busy = true);
+    final local = await _scan(widget.store.scanBooks);
+    final online = await _scan(_shelf.scanEntries);
+    if (!mounted || generation != _reloadGeneration) return;
+    setState(() {
+      _books = local.records;
+      _online = online.records;
+      _localIssues = local.issues;
+      _onlineIssues = online.issues;
+      _busy = false;
+    });
+  }
+
+  Widget _scanWarning(BuildContext context, bool local, List<NovelScanIssue> issues) {
+    final title = local
+      ? _label(context, 'Local novel shelf: scan incomplete', '本地小说书架：扫描未完成')
+      : _label(context, 'Online novel shelf: scan incomplete', '在线小说书架：扫描未完成');
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text(_label(context,
+                '${issues.length} unreadable records or scan errors. Files were kept; readable books remain available.',
+                '${issues.length} 条记录无法读取或扫描异常。文件已保留，可读书籍仍可使用。')),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _import() async {
@@ -184,15 +229,24 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
             ),
           ),
           if (_busy) const LinearProgressIndicator(),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(_error!),
-            ),
-          Expanded(
+           Expanded(
             child: ListView(
               children: [
-                if (!_busy && _error == null && books.isEmpty && online.isEmpty)
+                if (_localIssues.isNotEmpty)
+                  _scanWarning(context, true, _localIssues),
+                if (_onlineIssues.isNotEmpty)
+                  _scanWarning(context, false, _onlineIssues),
+                if (_localIssues.isNotEmpty || _onlineIssues.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: _busy ? null : _reload,
+                      icon: const Icon(Icons.refresh),
+                      label: Text(_label(context, 'Refresh shelf', '刷新书架')),
+                    ),
+                  ),
+                if (!_busy && _localIssues.isEmpty && _onlineIssues.isEmpty &&
+                    books.isEmpty && online.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(16),
                     child: Text(empty),

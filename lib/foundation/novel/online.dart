@@ -13,8 +13,7 @@ Future<List<int>> fetchNovelCatalog(String address, {required bool consent,
     OpdsFetch? fetch, DateTime? today}) async {
   if (!consent) throw const FormatException('Explicit URL import consent required');
   final url = validateNovelUrl(address);
-  final load = fetch ?? ((Uri u) => fetchNovelResource(u, 'application/json',
-      maxNovelCatalogBytes, allowPlainJson: true));
+  final load = fetch ?? downloadNovelCatalog;
   final bytes = await load(url);
   decodeNovelCatalog(bytes, today: today);
   return List<int>.unmodifiable(bytes);

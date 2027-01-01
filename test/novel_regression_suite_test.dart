@@ -140,6 +140,11 @@ void main() {
     expect(find.text('1 / 2'), findsOneWidget);
     expect(find.text('First'), findsOneWidget);
     expect(find.textContaining('Fixture write failed'), findsOneWidget);
+    // The failure SnackBar temporarily covers the navigation row. Wait for
+    // its normal dismissal before retrying, just as a user would.
+    await t.pump(const Duration(seconds: 5));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Fixture write failed'), findsNothing);
     fail = false;
     await t.tap(find.byTooltip('Next page'));
     await t.pumpAndSettle();

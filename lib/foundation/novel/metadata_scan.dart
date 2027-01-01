@@ -12,12 +12,20 @@ class NovelScanIssue {
   final String? recordId;
 }
 
+// Coarse, value-free outcome captured during the real scan; only the import
+// missing-record diagnostic uses it.
+enum NovelScanPhase { unknown, rootAbsent, rootRejected, listingComplete, listingFailed }
+
 class NovelScanResult<T> {
-  NovelScanResult(List<T> records, List<NovelScanIssue> issues)
+  NovelScanResult(List<T> records, List<NovelScanIssue> issues, {
+    this.phase = NovelScanPhase.unknown, this.sawMetadataCandidate = false,
+  })
     : records = List<T>.unmodifiable(records),
       issues = List<NovelScanIssue>.unmodifiable(issues);
   final List<T> records;
   final List<NovelScanIssue> issues;
+  final NovelScanPhase phase;
+  final bool sawMetadataCandidate;
 }
 
 final _recordName = RegExp(r'^[a-f0-9]{64}\.json$');
@@ -33,17 +41,20 @@ Future<NovelScanResult<T>> scanNovelMetadata<T>(
 }) async {
   final records = <T>[];
   final issues = <NovelScanIssue>[];
+  var phase = NovelScanPhase.listingComplete;
+  var sawMetadataCandidate = false;
   try {
     final type = await FileSystemEntity.type(directory.path, followLinks: false);
     if (type == FileSystemEntityType.notFound) {
-      return NovelScanResult(records, issues);
+      return NovelScanResult(records, issues, phase: NovelScanPhase.rootAbsent);
     }
     if (type != FileSystemEntityType.directory) {
       issues.add(const NovelScanIssue(NovelScanIssueKind.directoryUnreadable));
-      return NovelScanResult(records, issues);
+      return NovelScanResult(records, issues, phase: NovelScanPhase.rootRejected);
     }
     await for (final entity in directory.list(followLinks: false)) {
       if (!entity.path.endsWith('.json')) continue;
+      sawMetadataCandidate = true;
       final name = entity.uri.pathSegments.lastWhere(
         (segment) => segment.isNotEmpty, orElse: () => '',
       );
@@ -76,8 +87,10 @@ Future<NovelScanResult<T>> scanNovelMetadata<T>(
       }
     }
   } on FileSystemException {
+    phase = NovelScanPhase.listingFailed;
     issues.add(const NovelScanIssue(NovelScanIssueKind.directoryUnreadable));
   }
   records.sort(compare);
-  return NovelScanResult(records, issues);
+  return NovelScanResult(records, issues, phase: phase,
+    sawMetadataCandidate: sawMetadataCandidate);
 }

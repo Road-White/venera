@@ -34,6 +34,8 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
   bool _busy = true;
   List<NovelScanIssue> _localIssues = [];
   List<NovelScanIssue> _onlineIssues = [];
+  NovelScanPhase _localScanPhase = NovelScanPhase.unknown;
+  bool _localSawCandidate = false;
   int _reloadGeneration = 0;
   _NovelImportIssue? _importIssue;
   String? _pendingListedId;
@@ -69,6 +71,8 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
       _books = local.records;
       _online = online.records;
       _localIssues = local.issues;
+      _localScanPhase = local.phase;
+      _localSawCandidate = local.sawMetadataCandidate;
       _onlineIssues = online.issues;
       if (_pendingListedId != null && _books.any((book) => book.id == _pendingListedId)) {
         _pendingListedId = null;
@@ -145,8 +149,27 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
             _importIssue = _NovelImportIssue.notListed;
             _pendingListedId = id;
           });
+          await _diagnoseMissingImport(id);
         }
       }
+    }
+  }
+
+  Future<void> _diagnoseMissingImport(String id) async {
+    final phase = _localScanPhase.name;
+    final candidates = _localSawCandidate ? 'present' : 'none';
+    final records = _books.isEmpty ? 'none' : 'present';
+    final issues = _localIssues.isEmpty ? 'none' : 'present';
+    // Only the already-confirmed stored-but-unlisted case collects this
+    // coarse, read-only diagnostic. No paths, IDs, book data, or errors.
+    try {
+      final result = await widget.store.probeImportedMetadata(id);
+      debugPrint('novel-import:probe scan=$phase candidates=$candidates '
+        'records=$records issues=$issues root=${result.rootType.name} '
+        'exists=${result.rootExists.name} metadata=${result.metadataType.name} '
+        'entry=${result.entry.name}');
+    } catch (_) {
+      debugPrint('novel-import:probe unavailable');
     }
   }
 

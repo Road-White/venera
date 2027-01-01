@@ -80,6 +80,32 @@ class NovelBook {
       );
 }
 
+/// Fixed diagnostic values; no path, record ID, title, or file contents.
+enum NovelProbeType { directory, file, link, missing, other, unavailable }
+enum NovelProbeExists { yes, no, unavailable }
+enum NovelProbeEntry { exactFile, exactNonFile, nameOnly, absent, blocked, unavailable }
+
+class NovelMetadataProbe {
+  const NovelMetadataProbe(this.rootType, this.rootExists, this.metadataType, this.entry);
+  final NovelProbeType rootType;
+  final NovelProbeExists rootExists;
+  final NovelProbeType metadataType;
+  final NovelProbeEntry entry;
+}
+
+Future<NovelProbeType> _probeType(String path) async {
+  try {
+    final type = await FileSystemEntity.type(path, followLinks: false);
+    if (type == FileSystemEntityType.directory) return NovelProbeType.directory;
+    if (type == FileSystemEntityType.file) return NovelProbeType.file;
+    if (type == FileSystemEntityType.link) return NovelProbeType.link;
+    if (type == FileSystemEntityType.notFound) return NovelProbeType.missing;
+    return NovelProbeType.other;
+  } catch (_) {
+    return NovelProbeType.unavailable;
+  }
+}
+
 /// Local-only storage, isolated from comic history, plugin scripts and sync.
 /// Updating progress rewrites only metadata, not the entire novel text.
 class NovelStore {
@@ -132,6 +158,42 @@ class NovelStore {
       // TXT limit; strict listBooks and the persisted schema are unchanged.
       scanNovelMetadata(directory, _parseMetadata, _compareBooks,
         maxRecordBytes: maxBytes);
+
+  /// Read-only presence check of a just-imported record. Never creates or
+  /// reads a file, follows entry links, or enumerates a rejected root.
+  Future<NovelMetadataProbe> probeImportedMetadata(String id) async {
+    final expected = _file(id, 'json');
+    final rootType = await _probeType(directory.path);
+    var exists = NovelProbeExists.unavailable;
+    try {
+      exists = await directory.exists() ? NovelProbeExists.yes : NovelProbeExists.no;
+    } catch (_) {
+      // Fixed unavailable status only.
+    }
+    if (rootType != NovelProbeType.directory) {
+      return NovelMetadataProbe(rootType, exists, NovelProbeType.unavailable,
+        NovelProbeEntry.blocked);
+    }
+    final metadataType = await _probeType(expected.path);
+    var entry = NovelProbeEntry.absent;
+    try {
+      await for (final candidate in directory.list(followLinks: false)) {
+        if (!candidate.path.endsWith('.json')) continue;
+        if (candidate.path == expected.path) {
+          entry = candidate is File ? NovelProbeEntry.exactFile : NovelProbeEntry.exactNonFile;
+          break;
+        }
+        if (candidate.uri.pathSegments.lastWhere(
+          (segment) => segment.isNotEmpty, orElse: () => '',
+        ) == '$id.json') {
+          entry = NovelProbeEntry.nameOnly;
+        }
+      }
+    } catch (_) {
+      entry = NovelProbeEntry.unavailable;
+    }
+    return NovelMetadataProbe(rootType, exists, metadataType, entry);
+  }
 
   Future<NovelBook> importBook(String title, List<int> bytes) async {
     final text = decodeNovel(bytes);

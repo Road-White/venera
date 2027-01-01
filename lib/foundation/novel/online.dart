@@ -75,9 +75,9 @@ String _uniqueId(Map<String, dynamic> data, Set<String> seen) {
   return id;
 }
 
-List<OnlineNovel> decodeOnlineBooks(List<int> bytes, Uri base) {
+List<OnlineNovel> _decodeBooks(List<dynamic> records, Uri base) {
   final seen = <String>{};
-  return List<OnlineNovel>.unmodifiable(_records(bytes, 'books', 200).map((entry) {
+  return List<OnlineNovel>.unmodifiable(records.map((entry) {
     if (entry is! Map<String, dynamic> || entry.keys.any((key) => !const {'id', 'title', 'author', 'chaptersUrl', ...NovelBookMetadata.fields}.contains(key))) {
       throw const FormatException('Invalid online book');
     }
@@ -86,6 +86,53 @@ List<OnlineNovel> decodeOnlineBooks(List<int> bytes, Uri base) {
       metadata: NovelBookMetadata.decode(entry, base));
   }));
 }
+
+/// Optional ordered feed lists refer only to validated book IDs, not links.
+class OnlineNovelCatalog {
+  const OnlineNovelCatalog(this.books, {this.recommendations = const [],
+    this.rankings = const [], this.updates = const []});
+  final List<OnlineNovel> books;
+  final List<OnlineNovel> recommendations;
+  final List<OnlineNovel> rankings;
+  final List<OnlineNovel> updates;
+}
+
+OnlineNovelCatalog decodeOnlineCatalog(List<int> bytes, Uri base) {
+  if (bytes.length > maxOnlineMetadata) {
+    throw const FormatException('Online catalog exceeds 2 MiB');
+  }
+  final data = jsonDecode(utf8.decode(bytes));
+  if (data is! Map<String, dynamic> || data['schemaVersion'] is! int ||
+      data['schemaVersion'] != 1 || data['books'] is! List ||
+      (data['books'] as List).length > 200 ||
+      data.keys.any((key) => !const {'schemaVersion', 'books',
+        'recommendations', 'rankings', 'updates'}.contains(key))) {
+    throw const FormatException('Invalid online books');
+  }
+  final books = _decodeBooks(data['books'] as List<dynamic>, base);
+  final lookup = {for (final book in books) book.id: book};
+  List<OnlineNovel> feed(String key) {
+    if (!data.containsKey(key)) return const [];
+    final references = data[key];
+    if (references is! List || references.length > 200) {
+      throw FormatException('Invalid online feed: $key');
+    }
+    final seen = <String>{};
+    final entries = <OnlineNovel>[];
+    for (final id in references) {
+      if (id is! String || !seen.add(id) || !lookup.containsKey(id)) {
+        throw FormatException('Invalid online feed item: $key');
+      }
+      entries.add(lookup[id]!);
+    }
+    return List.unmodifiable(entries);
+  }
+  return OnlineNovelCatalog(books, recommendations: feed('recommendations'),
+    rankings: feed('rankings'), updates: feed('updates'));
+}
+
+List<OnlineNovel> decodeOnlineBooks(List<int> bytes, Uri base) =>
+    decodeOnlineCatalog(bytes, base).books;
 
 List<OnlineChapter> decodeOnlineChapters(List<int> bytes, Uri base) {
   final seen = <String>{};
@@ -135,8 +182,11 @@ class OnlineNovelClient {
       allowGitHubRawDnsFallback: true);
   }
 
+  Future<OnlineNovelCatalog> catalog({required bool consent}) async =>
+    decodeOnlineCatalog(await _load(source.catalogUrl, consent, false), source.catalogUrl);
+
   Future<List<OnlineNovel>> books({required bool consent}) async =>
-    decodeOnlineBooks(await _load(source.catalogUrl, consent, false), source.catalogUrl);
+    (await catalog(consent: consent)).books;
 
   Future<List<OnlineChapter>> chapters(OnlineNovel book, {required bool consent}) async =>
     decodeOnlineChapters(await _load(book.chaptersUrl, consent, false), book.chaptersUrl);

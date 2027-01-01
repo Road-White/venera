@@ -7,6 +7,7 @@ import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
+import 'package:venera/foundation/comic_source/search_option_selection.dart';
 import 'package:venera/foundation/global_state.dart';
 import 'package:venera/pages/aggregated_search_page.dart';
 import 'package:venera/pages/search_result_page.dart';
@@ -40,7 +41,9 @@ class _SearchPageState extends State<SearchPage> {
 
   var focusNode = FocusNode();
 
-  var options = <String>[];
+  final optionSelection = SearchOptionSelection();
+  List<String> get options =>
+      optionSelection.forSource(searchTarget, currentSearchPageData);
 
   void update() {
     setState(() {});
@@ -54,12 +57,16 @@ class _SearchPageState extends State<SearchPage> {
           )
           .then((_) => update());
     } else {
+      if (!searchSources.contains(searchTarget)) return;
+      final sourceKey = searchTarget;
+      final selectedOptions = List<String>.of(options);
+      final keyword = text ?? controller.text;
       context
           .to(
             () => SearchResultPage(
-              text: text ?? controller.text,
-              sourceKey: searchTarget,
-              options: options,
+              text: keyword,
+              sourceKey: sourceKey,
+              options: selectedOptions,
             )
           )
           .then((_) => update());
@@ -283,7 +290,6 @@ class _SearchPageState extends State<SearchPage> {
                     if (aggregatedSearch) return;
                     setState(() {
                       searchTarget = e.key;
-                      useDefaultOptions();
                     });
                   },
                 );
@@ -307,11 +313,6 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  void useDefaultOptions() {
-    final searchOptions = currentSearchPageData.searchOptions ?? [];
-    options = searchOptions.map((e) => e.defaultValue).toList();
-  }
-
   Widget buildSearchOptions() {
     if (aggregatedSearch) {
       return const SliverToBoxAdapter(child: SizedBox());
@@ -320,9 +321,6 @@ class _SearchPageState extends State<SearchPage> {
     var children = <Widget>[];
 
     final searchOptions = currentSearchPageData.searchOptions ?? [];
-    if (searchOptions.length != options.length) {
-      useDefaultOptions();
-    }
     if (searchOptions.isEmpty) {
       return const SliverToBoxAdapter(child: SizedBox());
     }

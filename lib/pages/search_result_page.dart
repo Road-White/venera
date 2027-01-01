@@ -3,6 +3,7 @@ import 'package:venera/components/components.dart';
 import 'package:venera/foundation/app.dart';
 import 'package:venera/foundation/appdata.dart';
 import 'package:venera/foundation/comic_source/comic_source.dart';
+import 'package:venera/foundation/comic_source/search_option_selection.dart';
 import 'package:venera/foundation/global_state.dart';
 import 'package:venera/pages/search_page.dart';
 import 'package:venera/utils/ext.dart';
@@ -32,7 +33,11 @@ class _SearchResultPageState extends State<SearchResultPage> {
 
   late String sourceKey;
 
-  late List<String> options;
+  final optionSelection = SearchOptionSelection();
+  List<String> get options {
+    final data = ComicSource.find(sourceKey)?.searchPageData;
+    return data == null ? <String>[] : optionSelection.forSource(sourceKey, data);
+  }
 
   late String text;
 
@@ -121,32 +126,22 @@ class _SearchResultPageState extends State<SearchResultPage> {
       currentText: text,
       onSearch: search,
     );
-    options = widget.options ?? const [];
-    validateOptions();
+    final data = ComicSource.find(sourceKey)?.searchPageData;
+    if (data != null) {
+      optionSelection.seed(sourceKey, data, widget.options);
+    }
     appdata.addSearchHistory(text);
     suggestionsController = _SuggestionsController(controller, sourceKey);
     super.initState();
   }
 
-  void validateOptions() {
-    var source = ComicSource.find(sourceKey);
-    if (source == null) {
-      return;
-    }
-    var searchOptions = source.searchPageData!.searchOptions;
-    if (searchOptions == null) {
-      return;
-    }
-    if (options.length != searchOptions.length) {
-      options = searchOptions.map((e) => e.defaultValue).toList();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     var source = ComicSource.find(sourceKey);
+    final selectedOptions = List<String>.of(options);
+    final keyword = text;
     return ComicList(
-      key: Key(text + options.toString() + sourceKey),
+      key: Key(keyword + selectedOptions.toString() + sourceKey),
       errorLeading: AppSearchBar(
         controller: controller,
         action: buildAction(),
@@ -160,18 +155,18 @@ class _SearchResultPageState extends State<SearchResultPage> {
           ? null
           : (i) {
               return source.searchPageData!.loadPage!(
-                text,
+                keyword,
                 i,
-                options,
+                selectedOptions,
               );
             },
       loadNext: source.searchPageData!.loadNext == null
           ? null
           : (i) {
               return source.searchPageData!.loadNext!(
-                text,
+                keyword,
                 i,
-                options,
+                selectedOptions,
               );
             },
     );
@@ -196,8 +191,12 @@ class _SearchResultPageState extends State<SearchResultPage> {
               return _SearchSettingsDialog(state: this);
             },
           );
+          if (!mounted) return;
           if (!previousOptions.isEqualTo(options) ||
               previousSourceKey != sourceKey) {
+            if (previousSourceKey != sourceKey) {
+              suggestionsController = _SuggestionsController(controller, sourceKey);
+            }
             text = checkAutoLanguage(controller.text);
             controller.currentText = text;
             setState(() {});
@@ -429,18 +428,17 @@ class _SearchSettingsDialog extends StatefulWidget {
 class _SearchSettingsDialogState extends State<_SearchSettingsDialog> {
   late String searchTarget;
 
-  late List<String> options;
+  List<String> get options => widget.state.optionSelection.forSource(
+      searchTarget, ComicSource.find(searchTarget)!.searchPageData!);
 
   @override
   void initState() {
     searchTarget = widget.state.sourceKey;
-    options = widget.state.options;
     super.initState();
   }
 
   void onChanged() {
     widget.state.sourceKey = searchTarget;
-    widget.state.options = options;
   }
 
   @override
@@ -448,7 +446,7 @@ class _SearchSettingsDialogState extends State<_SearchSettingsDialog> {
     var sources = ComicSource.all();
     var enabled = appdata.settings['searchSources'] as List;
     sources.removeWhere((e) {
-      return !enabled.contains(e.key);
+      return !enabled.contains(e.key) || e.searchPageData == null;
     });
     return ContentDialog(
       title: "Settings".tl,
@@ -468,12 +466,6 @@ class _SearchSettingsDialogState extends State<_SearchSettingsDialog> {
                 onTap: () {
                   setState(() {
                     searchTarget = e.key;
-                    options.clear();
-                    final searchOptions = ComicSource.find(searchTarget)!
-                            .searchPageData!
-                            .searchOptions ??
-                        <SearchOptions>[];
-                    options = searchOptions.map((e) => e.defaultValue).toList();
                     onChanged();
                   });
                 },
@@ -499,9 +491,6 @@ class _SearchSettingsDialogState extends State<_SearchSettingsDialog> {
     final searchOptions =
         ComicSource.find(searchTarget)!.searchPageData!.searchOptions ??
             <SearchOptions>[];
-    if (searchOptions.length != options.length) {
-      options = searchOptions.map((e) => e.defaultValue).toList();
-    }
     if (searchOptions.isEmpty) {
       return const SizedBox();
     }

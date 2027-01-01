@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:venera/foundation/novel/discovery.dart';
 import 'package:venera/foundation/novel/online.dart';
@@ -18,9 +20,10 @@ String _status(BuildContext c, NovelSearchResult result) => switch (result.statu
 };
 
 class NovelResultCard extends StatelessWidget {
-  const NovelResultCard({super.key, required this.result, required this.onTap});
+  const NovelResultCard({super.key, required this.result, this.onTap, this.cover});
   final NovelSearchResult result;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final Uint8List? cover;
 
   @override
   Widget build(BuildContext context) => Card(
@@ -29,7 +32,9 @@ class NovelResultCard extends StatelessWidget {
       child: Padding(padding: const EdgeInsets.all(12), child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const NovelCover(online: true),
+          cover == null ? const NovelCover(online: true) : Image.memory(cover!,
+            width: 40, height: 52, fit: BoxFit.cover, cacheWidth: 80,
+            errorBuilder: (_, __, ___) => const NovelCover(online: true)),
           const SizedBox(width: 12),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(result.title, style: Theme.of(context).textTheme.titleMedium,
@@ -73,6 +78,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
   List<OnlineChapter>? chapters;
   bool busy = false;
   String? error;
+  Uint8List? cover;
 
   Future<bool> consent(Uri uri) async =>
     await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
@@ -108,6 +114,20 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
     if (!mounted) return false;
     setState(() => chapters = loaded);
     return true;
+  }
+
+  Future<void> loadCover() async {
+    final uri = result.coverUrl;
+    if (uri == null || !result.source.canAccess()) return;
+    if (sameOriginTextUrl(result.source.catalogUrl, uri.toString()) != uri) {
+      throw const FormatException('Invalid cover address');
+    }
+    final mime = uri.path.toLowerCase().endsWith('.png') ? 'image/png' :
+      RegExp(r'\.jpe?g$').hasMatch(uri.path.toLowerCase()) ? 'image/jpeg' : null;
+    if (mime == null) throw const FormatException('Only PNG and JPEG covers are supported');
+    if (!await consent(uri) || !mounted) return;
+    final bytes = await fetchNovelResource(uri, mime, 1024 * 1024);
+    if (mounted) setState(() => cover = Uint8List.fromList(bytes));
   }
 
   Future<void> add() async {
@@ -154,7 +174,10 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
     return Scaffold(
       appBar: novelAppbar(context, Text(_l(context, 'Book details', '书籍详情'))),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        NovelResultCard(result: result, onTap: () {}),
+        NovelResultCard(result: result, cover: cover),
+        if (result.coverUrl != null && cover == null)
+          TextButton(onPressed: busy || !result.source.canAccess() ? null : () => run(loadCover),
+            child: Text(_l(context, 'Load source cover', '加载书源封面'))),
         const SizedBox(height: 16),
         Text(_l(context, 'Description', '简介'), style: Theme.of(context).textTheme.titleMedium),
         Text(result.description ?? _l(context, 'No description provided', '书源未提供简介')),
@@ -164,7 +187,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
         Wrap(spacing: 8, runSpacing: 8, children: [
           OutlinedButton.icon(onPressed: busy || !canRead ? null : () => run(add),
             icon: const Icon(Icons.bookmark_add_outlined), label: Text(_l(context, 'Add to bookshelf', '加入书架'))),
-          FilledButton.icon(onPressed: busy || !canRead ? null : () => run(read),
+          FilledButton.icon(onPressed: busy || !canRead ? null : () => run(() => read()),
             icon: const Icon(Icons.menu_book), label: Text(_l(context, 'Start reading', '开始阅读'))),
         ]),
         if (result.book != null) ExpansionTile(

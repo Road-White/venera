@@ -211,7 +211,7 @@ abstract class CBZ {
       var images = await readImages(1);
       int i = 1;
       for (var image in images) {
-        var src = File(image.replaceFirst('file://', ''));
+        var src = _exportImageFile(image);
         var width = images.length.toString().length;
         var dstName =
             '${i.toString().padLeft(width, '0')}.${image.split('.').last}';
@@ -225,17 +225,18 @@ abstract class CBZ {
       for (var c in comic.downloadedChapters) {
         var chapterName = comic.chapters![c];
         var images = await readImages(c);
+        final start = allImages.length + 1;
         allImages.addAll(images);
         var chapter = ComicChapter(
           title: chapterName!,
-          start: chapters.length + 1,
-          end: chapters.length + images.length,
+          start: start,
+          end: allImages.length,
         );
         chapters.add(chapter);
       }
       int i = 1;
       for (var image in allImages) {
-        var src = File(image);
+        var src = _exportImageFile(image);
         var width = allImages.length.toString().length;
         var dstName =
             '${i.toString().padLeft(width, '0')}.${image.split('.').last}';
@@ -260,6 +261,12 @@ abstract class CBZ {
       _buildComicInfoXml(metaData),
     );
   }
+
+  // LocalManager emits file:// followed by the original filesystem path, not
+  // an encoded URI. Preserve literal spaces, # and % in that path.
+  static File _exportImageFile(String image) => File(
+        image.startsWith('file://') ? image.substring(7) : image,
+      );
 
   static String _buildComicInfoXml(ComicMetaData data) {
     final buffer = StringBuffer();

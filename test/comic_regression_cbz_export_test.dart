@@ -78,4 +78,47 @@ void main() {
       }
     });
   }
+  test('chapterless CBZ preserves prefix path and no chapter metadata', () async {
+    final root = Directory.systemTemp.createTempSync('comic-flat-export-');
+    try {
+      final source = Directory('${root.path}/原创 单本#%')..createSync();
+      File('${source.path}/cover.png')
+          .writeAsBytesSync(base64Decode(fixturePng[0]));
+      final files = [
+        for (var i = 1; i <= 2; i++)
+          File('${source.path}/$i.png')
+            ..writeAsBytesSync(base64Decode(fixturePng[i])),
+      ];
+      final cache = Directory('${root.path}/staging')..createSync();
+      final comic = LocalComic(
+        id: 'flat-fixture',
+        title: '原创单本',
+        subtitle: '测试作者',
+        tags: const ['fixture'],
+        directory: source.path,
+        chapters: null,
+        cover: 'cover.png',
+        comicType: ComicType.local,
+        downloadedChapters: const [],
+        createdAt: DateTime.utc(2026),
+      );
+      var count = 0;
+      await CBZ.prepareExport(comic, cache, (chapter) async {
+        expect(chapter, 1);
+        count++;
+        return [for (final file in files) 'file://${file.path}'];
+      });
+      expect(count, 1);
+      final metadata = ComicMetaData.fromJson(
+        jsonDecode(File('${cache.path}/metadata.json').readAsStringSync()),
+      );
+      expect(metadata.chapters, isNull);
+      for (var i = 1; i <= 2; i++) {
+        expect(File('${cache.path}/$i.png').readAsBytesSync(),
+            base64Decode(fixturePng[i]));
+      }
+    } finally {
+      root.deleteSync(recursive: true);
+    }
+  });
 }

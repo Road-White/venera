@@ -1,0 +1,107 @@
+import pathlib
+import struct
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
+
+from unittest.mock import patch
+import comic_reader_android_e2e as runner
+
+
+def node(text="", box="[0,0][40,20]", package=runner.PACKAGE, click="true"):
+    return ET.Element("node", {
+        "text": text, "bounds": box, "package": package, "clickable": click,
+        "enabled": "true", "visible-to-user": "true",
+    })
+
+
+def rgb_png(color, channels=3):
+    w,h = 5,5
+    row = bytes(color) * w
+    previous = bytes(len(row))
+    raw = bytearray()
+    for mode in range(h):
+        raw.append(mode)
+        for x, value in enumerate(row):
+            a = row[x-channels] if x >= channels else 0
+            b = previous[x]
+            c = previous[x-channels] if x >= channels else 0
+            predictor = (0, a, b, (a+b)//2, runner.paeth(a,b,c))[mode]
+            raw.append((value-predictor)&255)
+        previous = row
+    def chunk(name, data):
+        return struct.pack(">I",len(data))+name+data+struct.pack(">I",zlib.crc32(name+data))
+    return (runner.PNG_SIG + chunk(b"IHDR",struct.pack(">IIBBBBB",w,h,8,2 if channels==3 else 6,0,0,0))
+            + chunk(b"IDAT",zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+class Helpers(unittest.TestCase):
+    def test_fixture_crc_and_three_original_colors(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = pathlib.Path(temp)/"fixture.cbz"
+            runner.make_cbz(path, "ComicCI012345abcdef")
+            with zipfile.ZipFile(path) as archive:
+                self.assertIsNone(archive.testzip())
+                for i, expected in enumerate(runner.COLORS,1):
+                    parsed = runner.parse_png(archive.read(f"{i}.png"))
+                    self.assertTrue(runner.center_matches(parsed, expected))
+                    self.assertFalse(runner.center_matches(parsed, runner.COLORS[i%3]))
+            with self.assertRaises(FileExistsError):
+                runner.make_cbz(path, "would-overwrite")
+
+    def test_screenshot_rgb_rgba_all_filters(self):
+        for sample, channels in [((23,118,241),3), ((32,155,210,255),4)]:
+            parsed = runner.parse_png(rgb_png(sample, channels))
+            self.assertTrue(runner.center_matches(parsed, sample[:3]))
+            self.assertFalse(runner.center_matches(parsed, (0,0,0)))
+            self.assertEqual(parsed[:3], (5,5,channels))
+            corrupt = bytearray(rgb_png(sample,channels))
+            corrupt[-1] ^= 1
+            with self.assertRaises(AssertionError):
+                runner.parse_png(bytes(corrupt))
+
+    def test_unique_controls_only(self):
+        tree = ET.Element("hierarchy")
+        good = node("Select")
+        tree.append(good)
+        tree.append(node("Select", package="untrusted.other"))
+        self.assertIs(runner.choose(tree, {"Select"}, {runner.PACKAGE}, clickable=True), good)
+        tree.append(node("Select", box="[70,0][100,20]"))
+        self.assertIsNone(runner.choose(tree, {"Select"}, {runner.PACKAGE}, clickable=True))
+
+    def test_picker_file_child_requires_same_package_card(self):
+        tree = ET.Element("hierarchy")
+        picker = sorted(runner.PICKERS)[0]
+        parent = node("", box="[0,0][100,50]", package=picker)
+        file = node("ComicCI012345abcdef.cbz", package=picker, click="false")
+        parent.append(file)
+        tree.append(parent)
+        self.assertIs(runner.choose(tree, {"ComicCI012345abcdef.cbz"}, runner.PICKERS,
+                                    clickable=True), file)
+        parent.set("package","untrusted")
+        self.assertIsNone(runner.choose(tree, {"ComicCI012345abcdef.cbz"}, runner.PICKERS,
+                                      clickable=True))
+
+    def test_only_an_action_in_verified_row(self):
+        tree = ET.Element("hierarchy")
+        tree.append(node("Local", click="false"))
+        more = node("more", box="[60,0][90,20]")
+        tree.append(more)
+        tree.append(node("more", box="[60,30][90,50]"))
+        self.assertIs(runner.row_action(tree,"Local","more"),more)
+        tree.append(node("more", box="[100,0][130,20]"))
+        self.assertIsNone(runner.row_action(tree,"Local","more"))
+
+    def test_guard_precedes_device_and_fixture_actions(self):
+        with patch.object(runner, "require_disposable", side_effect=AssertionError("wrong runner")), \
+             patch.object(runner, "children") as children, patch.object(runner, "adb") as adb:
+            with self.assertRaisesRegex(AssertionError,"wrong runner"):
+                runner.run(pathlib.Path("/not-used"))
+            children.assert_not_called()
+            adb.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

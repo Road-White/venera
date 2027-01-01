@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+"""Native comic E2E candidate. RUN ONLY on the fresh hosted venera-ci-test AVD.
+
+This script is independent of novel/local deletion E2E. Do not reuse an AVD
+containing earlier test records. No user files, sources or network are needed.
+"""
+import hashlib
+import json
+import pathlib
+import re
+import secrets
+import struct
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
+
+from local_delete_android_e2e import ROOT, PICKERS, children, png, require, require_disposable
+from novel_android_e2e import PACKAGE, adb, verify_app_log
+
+COLORS = [(230, 30, 35), (31, 211, 45), (31, 65, 225)]
+PNG_SIG = b"\x89PNG\r\n\x1a\n"
+REMOTE_XML = f"/data/local/tmp/venera-comic-ci-{secrets.token_hex(6)}.xml"
+
+
+def make_cbz(path, title):
+    """Three original solid-color pages + a distinct original cover."""
+    with zipfile.ZipFile(path, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("cover.png", png(bytes((245, 210, 35))))
+        for index, color in enumerate(COLORS, 1):
+            archive.writestr(f"{index}.png", png(bytes(color)))
+        archive.writestr("metadata.json", json.dumps({
+            "title": title, "author": "original CI fixture",
+            "tags": ["synthetic"], "chapters": None,
+        }))
+    with zipfile.ZipFile(path) as archive:
+        require(archive.testzip() is None, "Fixture archive CRC failure")
+        require(set(archive.namelist()) ==
+                {"cover.png", "1.png", "2.png", "3.png", "metadata.json"},
+                "Fixture archive member mismatch")
+
+
+def paeth(a, b, c):
+    p = a + b - c
+    distances = abs(p - a), abs(p - b), abs(p - c)
+    return (a, b, c)[distances.index(min(distances))]
+
+
+def parse_png(data):
+    """Decode Android screencap's ordinary non-interlaced 8-bit RGB/RGBA PNG."""
+    require(data.startswith(PNG_SIG), "Invalid screenshot PNG")
+    pos = len(PNG_SIG)
+    payload = bytearray()
+    header = None
+    ended = False
+    while pos + 12 <= len(data):
+        n = struct.unpack_from(">I", data, pos)[0]
+        kind = data[pos + 4:pos + 8]
+        body = data[pos + 8:pos + 8 + n]
+        require(len(body) == n and pos + 12 + n <= len(data), "Truncated PNG")
+        crc = struct.unpack_from(">I", data, pos + 8 + n)[0]
+        require(zlib.crc32(kind + body) == crc, "PNG CRC mismatch")
+        pos += n + 12
+        if kind == b"IHDR":
+            require(header is None and n == 13, "Invalid PNG header")
+            header = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            payload.extend(body)
+        elif kind == b"IEND":
+            ended = True
+            break
+    require(header is not None and ended, "Incomplete screenshot PNG")
+    w, h, depth, color, compression, filtering, interlace = header
+    require(0 < w <= 4096 and 0 < h <= 4096 and depth == 8 and color in (2, 6)
+            and compression == filtering == interlace == 0, "Unsupported screenshot format")
+    bpp = 3 if color == 2 else 4
+    stride = w * bpp
+    expected = h * (stride + 1)
+    decompressor = zlib.decompressobj()
+    raw = decompressor.decompress(payload, expected + 1)
+    require(len(raw) == expected and decompressor.eof and not decompressor.unconsumed_tail,
+            "Unexpected screenshot data size")
+    previous = bytearray(stride)
+    rows = []
+    for y in range(h):
+        offset = y * (stride + 1)
+        filter_type = raw[offset]
+        require(filter_type <= 4, "Invalid PNG filter")
+        row = bytearray(raw[offset + 1:offset + 1 + stride])
+        if filter_type == 1:
+            for x in range(bpp, stride):
+                row[x] = (row[x] + row[x-bpp]) & 255
+        elif filter_type == 2:
+            row = bytearray((a+b)&255 for a,b in zip(row, previous))
+        elif filter_type in (3, 4):
+            for x in range(stride):
+                a = row[x-bpp] if x >= bpp else 0
+                b = previous[x]
+                c = previous[x-bpp] if x >= bpp else 0
+                predictor = (a+b)//2 if filter_type == 3 else paeth(a,b,c)
+                row[x] = (row[x]+predictor)&255
+        rows.append(row)
+        previous = row
+    return w, h, bpp, rows
+
+
+def center_matches(parsed, rgb, tolerance=10):
+    w, h, bpp, rows = parsed
+    samples = []
+    for yn in (46, 50, 54):
+        for xn in (46, 50, 54):
+            x, y = w * xn // 100, h * yn // 100
+            samples.append(tuple(rows[y][x*bpp:x*bpp+3]))
+    return sum(all(abs(a-b) <= tolerance for a,b in zip(sample, rgb))
+               for sample in samples) >= 8
+
+
+def bounds(node):
+    raw = node.get("bounds", "")
+    if not re.fullmatch(r"\[\d+,\d+\]\[\d+,\d+\]", raw):
+        return None
+    x1,y1,x2,y2 = map(int, re.findall(r"\d+", raw))
+    return (x1,y1,x2,y2) if x2 > x1 and y2 > y1 else None
+
+
+def center(node):
+    x1,y1,x2,y2 = bounds(node)
+    return (x1+x2)//2, (y1+y2)//2
+
+
+def eligible(node, packages):
+    return (node.get("package") in packages and node.get("enabled") == "true"
+            and node.get("visible-to-user") != "false" and bounds(node) is not None)
+
+
+def labels(node):
+    return {s.strip() for key in ("text", "content-desc")
+            for s in node.get(key, "").splitlines() if s.strip()}
+
+
+def choose(tree, names, packages, *, clickable=False):
+    parents = {child: parent for parent in tree.iter() for child in parent}
+
+    def verified_click(node):
+        # Text in a DocumentsUI file card can be non-clickable while its
+        # containing card is clickable. Require that exact same-package card.
+        parent = node
+        nx, ny = center(node)
+        while parent is not None and eligible(parent, packages):
+            if parent.get("package") != node.get("package"):
+                return False
+            if parent.get("clickable") == "true":
+                x1,y1,x2,y2 = bounds(parent)
+                return x1 <= nx <= x2 and y1 <= ny <= y2
+            parent = parents.get(parent)
+        return False
+
+    candidates = [n for n in tree.iter("node") if eligible(n, packages)
+                  and labels(n).intersection(names)
+                  and (not clickable or verified_click(n))]
+    # The reader renders the text twice (stroke/fill) at identical bounds. For
+    # read-only proof, identical bounds are allowed; clicks require uniqueness.
+    if len(candidates) == 1:
+        return candidates[0]
+    if not clickable and candidates and len({bounds(n) for n in candidates}) == 1:
+        return candidates[0]
+    return None
+
+
+def row_action(tree, text, button_name=None):
+    label = choose(tree, {text}, {PACKAGE})
+    if label is None:
+        return None
+    x1,y1,x2,y2 = bounds(label)
+    result = []
+    for node in tree.iter("node"):
+        if not eligible(node, {PACKAGE}) or node.get("clickable") != "true":
+            continue
+        x,y = center(node)
+        if x <= x2 or not y1 <= y <= y2:
+            continue
+        if button_name is None:
+            if labels(node):
+                continue
+        elif button_name not in labels(node):
+            continue
+        result.append(node)
+    return result[0] if len(result) == 1 else None
+
+
+def dump(out, step):
+    adb("shell", "uiautomator", "dump", REMOTE_XML)
+    data = adb("exec-out", "cat", REMOTE_XML)
+    (out / f"{step}.xml").write_bytes(data)
+    return ET.fromstring(data)
+
+
+def screen(out, step):
+    data = adb("exec-out", "screencap", "-p")
+    parsed = parse_png(data)
+    (out / f"{step}.png").write_bytes(data)
+    return parsed
+
+
+def wait_node(out, step, names, packages={PACKAGE}, *, click=False, timeout=45,
+              optional=False):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            tree = dump(out, step)
+            node = choose(tree, set(names), packages, clickable=click)
+            if node is not None:
+                return node
+        except (subprocess.SubprocessError, ET.ParseError):
+            pass
+        time.sleep(1)
+    if optional:
+        return None
+    raise AssertionError(f"{step}: no unique eligible UI label {names}")
+
+
+def tap(node):
+    require(bounds(node) is not None, "Unsafe tap bounds")
+    adb("shell", "input", "tap", *map(str, center(node)))
+
+
+def action(out, step, *names, packages={PACKAGE}):
+    tap(wait_node(out, step, names, packages, click=True))
+
+
+def verified_row_action(out, step, text, button_name=None):
+    wait_node(out, step, [text])
+    target = row_action(dump(out, step), text, button_name)
+    require(target is not None, f"Cannot identify a single action in row: {text}")
+    screen(out, step)
+    tap(target)
+
+
+def select_fixture(out, filename):
+    require(re.fullmatch(r"ComicCI[0-9a-f]{12}\.cbz", filename) is not None,
+            "Unexpected fixture name")
+    target = wait_node(out, "picker-recent", [filename], PICKERS, click=True,
+                       timeout=8, optional=True)
+    if target is None:
+        action(out, "picker-roots", "Show roots", "Open navigation drawer", "Open from",
+               packages=PICKERS)
+        action(out, "picker-downloads", "Downloads", packages=PICKERS)
+        target = wait_node(out, "picker-file", [filename], PICKERS, click=True)
+    # Never click a generic file label or switch to any non-system picker.
+    require(target.get("package") in PICKERS and filename in labels(target),
+            "Unverified fixture picker")
+    screen(out, "picker-selected")
+    tap(target)
+
+
+def check_page(out, step, number):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        node = wait_node(out, step, [f"{number}/3"], timeout=4, optional=True)
+        if node is not None:
+            parsed = screen(out, step)
+            if center_matches(parsed, COLORS[number-1]):
+                return parsed[:2]
+        time.sleep(1)
+    raise AssertionError(f"Reader {step}: page number and real colored image do not agree")
+
+
+def open_library(out, step, title):
+    home = wait_node(out, step + "-local", ["Local"])
+    require(home.get("content-desc", "").split() == ["Local", "1"],
+            "Fresh library did not contain exactly the single imported book")
+    x1,y1,x2,y2 = bounds(home)
+    adb("shell", "input", "tap", str(x1+(x2-x1)//4), str(y1+(y2-y1)//8))
+    wait_node(out, step + "-grid", ["Sort"])
+    action(out, step + "-book", title)
+
+
+def run(out):
+    require_disposable()
+    require(children(ROOT) == {".nomedia"}, "Expected untouched fresh app library")
+    wait_node(out, "mode", ["Comics"])
+    wait_node(out, "home", ["Import"])
+    home = wait_node(out, "fresh-local", ["Local"])
+    require(home.get("content-desc") == "Local\n0", "Expected empty library")
+
+    suffix = secrets.token_hex(6)
+    title = "ComicCI" + suffix
+    folder = "FavoriteCI" + suffix
+    filename = title + ".cbz"
+    archive = out / filename
+    make_cbz(archive, title)
+    target = "/sdcard/Download/" + filename
+    adb("shell", "test", "!", "-e", target)
+    adb("push", str(archive), target)
+    require(adb("exec-out", "cat", target) == archive.read_bytes(), "Fixture changed")
+    (out / "fixture-sha256.txt").write_text(hashlib.sha256(archive.read_bytes()).hexdigest() + "\n")
+
+    action(out, "favorites-tab", "Favorites")
+    action(out, "folder-selector", "Folders")
+    verified_row_action(out, "local-folder-menu", "Local", "more")
+    action(out, "create-folder", "Create Folder")
+    wait_node(out, "new-folder-dialog", ["New Folder"])
+    field = wait_node(out, "folder-name", ["Folder Name"])
+    require(field.get("class") == "android.widget.EditText", "Unexpected folder field")
+    tap(field)
+    adb("shell", "input", "text", folder)
+    action(out, "folder-create-confirm", "Create")
+    action(out, "folder-created", folder)
+    action(out, "home-again", "Home")
+    action(out, "import", "Import")
+    action(out, "import-archive", "An archive file")
+    verified_row_action(out, "favorite-selector", "Add to favorites")
+    action(out, "favorite-folder-selected", folder)
+    action(out, "import-select", "Select")
+    select_fixture(out, filename)
+    wait_node(out, "import-finished", ["Import"])
+    open_library(out, "open-import", title)
+    w,h = check_page(out, "reader-page-one", 1)
+    # Fresh app defaults to left-to-right gallery with tap-to-turn. Prove the
+    # first actual image and page before sending the edge tap.
+    adb("shell", "input", "tap", str(85*w//100), str(h//2))
+    check_page(out, "reader-page-two", 2)
+    # History write debounce is 1s. Wait before the actual app force-stop.
+    time.sleep(3)
+    before = adb("shell", "pidof", PACKAGE).strip()
+    require(bool(before), "Reader process missing before restart")
+    require_disposable()
+    adb("shell", "am", "force-stop", PACKAGE)
+    started = adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    (out / "restart.txt").write_bytes(started)
+    require(b"Status: ok" in started, "App restart failed")
+    after = adb("shell", "pidof", PACKAGE).strip()
+    require(bool(after) and before != after, "App PID did not change")
+    wait_node(out, "restart-mode", ["Comics"])
+    action(out, "restart-favorites", "Favorites")
+    # The previously selected folder may already be visible. If not, use its
+    # explicit folder selector, never an arbitrary coordinate.
+    if wait_node(out, "favorite-book", [title], timeout=8, optional=True) is None:
+        action(out, "restart-folders", "Folders")
+        action(out, "restart-folder-name", folder)
+        wait_node(out, "favorite-book", [title])
+    screen(out, "favorite-persisted")
+    action(out, "restart-home", "Home")
+    open_library(out, "restart-local", title)
+    check_page(out, "reader-resumed-page-two", 2)
+
+
+if __name__ == "__main__":
+    require(len(sys.argv) == 2, "Usage: comic_reader_android_e2e.py output-dir")
+    # Check before performing any device mutation. No cleanup or permission
+    # changes on a device; the CI runner destroys its own disposable AVD.
+    require_disposable()
+    evidence = pathlib.Path(sys.argv[1])
+    evidence.mkdir(parents=True, exist_ok=False)
+    try:
+        run(evidence)
+        log = adb("logcat", "-d", "-v", "threadtime", timeout=60)
+        (evidence / "comic-logcat.txt").write_bytes(log)
+        verify_app_log(log)
+        (evidence / "comic-result.txt").write_text(
+            "PASS: actual CBZ import, rendered colored pages 1 and 2, user-created favorite folder, "
+            "force-stop/relaunch with different PID, favorite and page 2 restored.\n"
+        )
+    except Exception:
+        try:
+            screen(evidence, "failed")
+            dump(evidence, "failed")
+            (evidence / "comic-logcat.txt").write_bytes(
+                adb("logcat", "-d", "-v", "threadtime", timeout=60))
+        except Exception as capture_error:
+            (evidence / "capture-error.txt").write_text(str(capture_error))
+        raise

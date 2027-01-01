@@ -825,10 +825,19 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
         SliverPadding(padding: const EdgeInsets.only(top: 16)),
         SliverToBoxAdapter(
           child: ListTile(
-            title: Row(
+            title: Tooltip(
+              message: source.name,
+              child: Text(
+                source.name,
+                style: ts.s18,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            subtitle: Wrap(
+              spacing: 6,
+              runSpacing: 4,
               children: [
-                Text(source.name, style: ts.s18),
-                const SizedBox(width: 6),
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
@@ -860,7 +869,7 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
                         style: const TextStyle(fontSize: 13),
                       ),
                     ),
-                  ).paddingLeft(4),
+                  ),
               ],
             ),
             trailing: Row(

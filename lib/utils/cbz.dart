@@ -189,12 +189,32 @@ abstract class CBZ {
     var cache = Directory(FilePath.join(App.cachePath, 'cbz_export'));
     if (cache.existsSync()) cache.deleteSync(recursive: true);
     cache.createSync();
+    await prepareExport(comic, cache, (chapter) {
+      return LocalManager().getImages(comic.id, comic.comicType, chapter);
+    });
+    var cbz = File(outFilePath);
+    if (cbz.existsSync()) cbz.deleteSync();
+    await _compress(cache.path, cbz.path);
+    cache.deleteSync(recursive: true);
+    return cbz;
+  }
+
+  /// Prepare the original comic files and metadata before native ZIP compression.
+  /// [readImages] is the same chapter lookup used by [export].
+  static Future<void> prepareExport(
+    LocalComic comic,
+    Directory cache,
+    Future<List<String>> Function(Object chapter) readImages,
+  ) async {
     List<ComicChapter>? chapters;
     if (comic.chapters == null) {
-      var images = await LocalManager().getImages(comic.id, comic.comicType, 1);
+      var images = await readImages(1);
+      if (images.isEmpty) {
+        throw FormatException('Cannot export "${comic.title}": no pages found');
+      }
       int i = 1;
       for (var image in images) {
-        var src = File(image.replaceFirst('file://', ''));
+        var src = _exportImageFile(image);
         var width = images.length.toString().length;
         var dstName =
             '${i.toString().padLeft(width, '0')}.${image.split('.').last}';
@@ -205,24 +225,31 @@ abstract class CBZ {
     } else {
       chapters = [];
       var allImages = <String>[];
+      if (comic.downloadedChapters.isEmpty) {
+        throw FormatException(
+          'Cannot export "${comic.title}": no downloaded chapters found',
+        );
+      }
       for (var c in comic.downloadedChapters) {
         var chapterName = comic.chapters![c];
-        var images = await LocalManager().getImages(
-          comic.id,
-          comic.comicType,
-          c,
-        );
+        var images = await readImages(c);
+        if (images.isEmpty) {
+          throw FormatException(
+            'Cannot export chapter "${chapterName ?? c}": no pages found',
+          );
+        }
+        final start = allImages.length + 1;
         allImages.addAll(images);
         var chapter = ComicChapter(
           title: chapterName!,
-          start: chapters.length + 1,
-          end: chapters.length + images.length,
+          start: start,
+          end: allImages.length,
         );
         chapters.add(chapter);
       }
       int i = 1;
       for (var image in allImages) {
-        var src = File(image);
+        var src = _exportImageFile(image);
         var width = allImages.length.toString().length;
         var dstName =
             '${i.toString().padLeft(width, '0')}.${image.split('.').last}';
@@ -246,12 +273,13 @@ abstract class CBZ {
     await File(FilePath.join(cache.path, 'ComicInfo.xml')).writeAsString(
       _buildComicInfoXml(metaData),
     );
-    var cbz = File(outFilePath);
-    if (cbz.existsSync()) cbz.deleteSync();
-    await _compress(cache.path, cbz.path);
-    cache.deleteSync(recursive: true);
-    return cbz;
   }
+
+  // LocalManager emits file:// followed by the original filesystem path, not
+  // an encoded URI. Preserve literal spaces, # and % in that path.
+  static File _exportImageFile(String image) => File(
+        image.startsWith('file://') ? image.substring(7) : image,
+      );
 
   static String _buildComicInfoXml(ComicMetaData data) {
     final buffer = StringBuffer();

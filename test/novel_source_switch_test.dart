@@ -95,7 +95,10 @@ void main() {
       Future<void> showConsent() async {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 400));
-        expect(find.text('Access online source?'), findsOneWidget);
+        // A target route can schedule its consent prompt in a post-frame
+        // callback. Advance that second transition as well.
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('Access online source?').hitTestable(), findsOneWidget);
         expect(find.text('Continue').hitTestable(), findsOneWidget);
       }
       await tester.tap(find.text('First chapter'));

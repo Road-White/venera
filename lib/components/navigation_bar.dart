@@ -34,6 +34,10 @@ class NaviPane extends StatefulWidget {
     required this.paneActions,
     required this.pageBuilder,
     this.initialPage = 0,
+    this.sectionKey,
+    this.modeSelector,
+    this.compactModeHeader = false,
+    this.protectNestedRoutes = false,
     this.onPageChanged,
     required this.observer,
     required this.navigatorKey,
@@ -49,6 +53,12 @@ class NaviPane extends StatefulWidget {
   final void Function(int index)? onPageChanged;
 
   final int initialPage;
+
+  /// Distinct navigation sections retain their own selected tab.
+  final Object? sectionKey;
+  final Widget? modeSelector;
+  final bool compactModeHeader;
+  final bool protectNestedRoutes;
 
   final NaviObserver observer;
 
@@ -71,6 +81,41 @@ class NaviPaneState extends State<NaviPane>
   late int _currentPage = widget.initialPage;
 
   int get currentPage => _currentPage;
+
+  Widget? get modeSelector => widget.modeSelector;
+
+  Object? get sectionKey => widget.sectionKey;
+
+  bool get compactModeHeader => widget.compactModeHeader;
+
+  bool get hasNestedRoute =>
+      (widget.navigatorKey.currentState?.canPop() ?? false) ||
+      (App.rootNavigatorKey.currentState?.canPop() ?? false);
+
+  Widget buildModeHeader({required bool mobile}) {
+    final selector = modeSelector!;
+    if (!mobile) return selector;
+    // Use equal side slots in both modes to keep the toggle centered in the
+    // same place. Novel mode uses the trailing slot for the shared settings.
+    return Material(
+      child: Row(
+        children: [
+          const SizedBox(width: 48),
+          Expanded(child: Center(child: selector)),
+          SizedBox(
+            width: 48,
+            child: compactModeHeader && widget.paneActions.isNotEmpty
+                ? IconButton(
+                    tooltip: widget.paneActions.single.label,
+                    icon: Icon(widget.paneActions.single.icon),
+                    onPressed: widget.paneActions.single.onTap,
+                  )
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
 
   set currentPage(int value) {
     if (value == _currentPage) return;
@@ -108,6 +153,9 @@ class NaviPaneState extends State<NaviPane>
   }
 
   void updatePage(int index) {
+    // The desktop side pane can remain visible even when the nested reader
+    // or a modal owns navigation. Do not bypass its PopScope via popUntil.
+    if (widget.protectNestedRoutes && hasNestedRoute) return;
     for (var listener in _naviItemTapListeners) {
       listener(index);
     }
@@ -133,6 +181,15 @@ class NaviPaneState extends State<NaviPane>
     );
     widget.observer.addListener(onNavigatorStateChange);
     super.initState();
+  }
+
+  @override
+  void didUpdateWidget(covariant NaviPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sectionKey != widget.sectionKey) {
+      _currentPage = widget.initialPage;
+      mainViewUpdateHandler?.call();
+    }
   }
 
   @override
@@ -271,11 +328,14 @@ class NaviPaneState extends State<NaviPane>
         width: double.infinity,
         child: Row(
           children: [
-            Text(
-              widget.paneItems[currentPage].label,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            Expanded(
+              child: Text(
+                widget.paneItems[currentPage].label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
             ),
-            const Spacer(),
             for (var action in widget.paneActions)
               Tooltip(
                 message: action.label,
@@ -407,7 +467,7 @@ class _SideNaviWidget extends StatelessWidget {
         ),
         child: showTitle
             ? Row(
-                children: [icon, const SizedBox(width: 12), Text(entry.label)],
+                children: [icon, const SizedBox(width: 12), Expanded(child: Text(entry.label, maxLines: 1, overflow: TextOverflow.ellipsis))],
               )
             : Align(alignment: Alignment.centerLeft, child: icon),
       ),
@@ -438,7 +498,7 @@ class _PaneActionWidget extends StatelessWidget {
         height: 38,
         child: showTitle
             ? Row(
-                children: [icon, const SizedBox(width: 12), Text(entry.label)],
+                children: [icon, const SizedBox(width: 12), Expanded(child: Text(entry.label, maxLines: 1, overflow: TextOverflow.ellipsis))],
               )
             : Align(alignment: Alignment.centerLeft, child: icon),
       ),
@@ -504,14 +564,19 @@ class _SingleBottomNaviWidgetState extends State<_SingleBottomNaviWidget>
     return AnimatedBuilder(
       animation: CurvedAnimation(parent: controller, curve: Curves.ease),
       builder: (context, child) {
-        return MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (details) => setState(() => isHovering = true),
-          onExit: (details) => setState(() => isHovering = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: widget.onTap,
-            child: buildContent(),
+        return Semantics(
+          label: widget.entry.label,
+          button: true,
+          selected: widget.enabled,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (details) => setState(() => isHovering = true),
+            onExit: (details) => setState(() => isHovering = false),
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: widget.onTap,
+              child: buildContent(),
+            ),
           ),
         );
       },
@@ -673,12 +738,21 @@ class _NaviMainViewState extends State<_NaviMainView> {
     var shouldShowAppBar = state.controller.value < 2;
     return Column(
       children: [
-        if (shouldShowAppBar) state.buildTop().paddingTop(context.padding.top),
+        if (state.modeSelector != null)
+          Padding(
+            padding: EdgeInsets.only(top: context.padding.top),
+            child: state.buildModeHeader(mobile: shouldShowAppBar),
+          ),
+        if (shouldShowAppBar && !state.compactModeHeader)
+          state.buildTop().paddingTop(state.modeSelector == null ? context.padding.top : 0),
         Expanded(
           child: MediaQuery.removePadding(
             context: context,
-            removeTop: shouldShowAppBar,
+            removeTop: shouldShowAppBar || state.modeSelector != null,
             child: AnimatedSwitcher(
+              // Immediately dispose the previous workspace so its page and
+              // navigation listeners cannot process the other mode's tabs.
+              key: ValueKey(state.sectionKey),
               duration: _fastAnimationDuration,
               child: state.buildMainViewContent(),
             ),

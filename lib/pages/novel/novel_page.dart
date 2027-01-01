@@ -12,9 +12,12 @@ import 'package:venera/utils/io.dart';
 String _label(BuildContext context, String en, String zh) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
+enum NovelShelfView { library, favorites, progress }
+
 class NovelLibraryPage extends StatefulWidget {
-  const NovelLibraryPage({super.key, required this.store});
+  const NovelLibraryPage({super.key, required this.store, this.view = NovelShelfView.library});
   final NovelStore store;
+  final NovelShelfView view;
 
   @override
   State<NovelLibraryPage> createState() => _NovelLibraryPageState();
@@ -126,10 +129,30 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final online = _online.where((b) => '${b.book.title} ${b.book.author}'.toLowerCase().contains(_query.toLowerCase()));
-    final books = _books.where((b) => b.title.toLowerCase().contains(_query.toLowerCase()));
+    final online = _online.where((b) =>
+      (switch (widget.view) {
+        NovelShelfView.library => true,
+        NovelShelfView.favorites => b.favorite,
+        NovelShelfView.progress => b.chapterId != null,
+      }) && '${b.book.title} ${b.book.author}'.toLowerCase().contains(_query.toLowerCase()));
+    final books = _books.where((b) =>
+      (switch (widget.view) {
+        NovelShelfView.library => true,
+        NovelShelfView.favorites => b.favorite,
+        NovelShelfView.progress => b.page > 0,
+      }) && b.title.toLowerCase().contains(_query.toLowerCase()));
+    final title = switch (widget.view) {
+      NovelShelfView.library => _label(context, 'Novel library', '小说书架'),
+      NovelShelfView.favorites => _label(context, 'Novel favorites', '小说收藏'),
+      NovelShelfView.progress => _label(context, 'Novel reading progress', '小说阅读进度'),
+    };
+    final empty = switch (widget.view) {
+      NovelShelfView.library => _label(context, 'Import a local TXT or browse Novel sources to read online.', '导入本地 TXT 或打开小说来源在线阅读。'),
+      NovelShelfView.favorites => _label(context, 'No matching favorite novels.', '没有匹配的收藏小说。'),
+      NovelShelfView.progress => _label(context, 'No matching saved reading progress. Local page 1 has no distinguishable progress record.', '没有匹配的已保存进度。本地首页无法区分未阅读和已阅读。'),
+    };
     return Scaffold(
-      appBar: novelAppbar(context, Text(_label(context, 'Novel library', '小说书架')),
+      appBar: novelAppbar(context, Text(title),
         actions: [
           IconButton(
             tooltip: _label(context, 'Novel sources', '小说来源'),
@@ -144,7 +167,7 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
             },
             icon: const Icon(Icons.list_alt),
           ),
-          IconButton(
+          if (widget.view == NovelShelfView.library) IconButton(
             tooltip: _label(context, 'Import TXT', '导入 TXT'),
             onPressed: _busy ? null : _import,
             icon: const Icon(Icons.file_open),
@@ -166,14 +189,14 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
               padding: const EdgeInsets.all(12),
               child: Text(_error!),
             ),
-          if (!_busy && _error == null && books.isEmpty && online.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(_label(context, 'Import a local TXT or browse Novel sources to read online.', '导入本地 TXT 或打开小说来源在线阅读。')),
-            ),
           Expanded(
             child: ListView(
               children: [
+                if (!_busy && _error == null && books.isEmpty && online.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(empty),
+                  ),
                 if (online.isNotEmpty) ListTile(title: Text(_label(context, 'Online novels', '在线小说'))),
                 for (final entry in online)
                   ListTile(leading: const NovelCover(online: true),

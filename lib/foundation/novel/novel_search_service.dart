@@ -16,11 +16,15 @@ bool supportsNovelDiscovery(NovelSourceDescriptor source) =>
 class NovelSourceBooks {
   const NovelSourceBooks(this.source, {
     this.books = const [], this.publications = const [],
+    this.recommendations = const [], this.rankings = const [], this.updates = const [],
     this.remoteMatches = false, this.failed = false, this.truncated = false,
   });
 
   final NovelSourceDescriptor source;
   final List<OnlineNovel> books;
+  final List<OnlineNovel> recommendations;
+  final List<OnlineNovel> rankings;
+  final List<OnlineNovel> updates;
   final List<OpdsPublication> publications;
   final bool remoteMatches;
   final bool failed;
@@ -29,13 +33,15 @@ class NovelSourceBooks {
 
 typedef NovelBooksLoader = Future<List<OnlineNovel>> Function(
     NovelSourceDescriptor source);
+typedef NovelCatalogLoader = Future<OnlineNovelCatalog> Function(
+    NovelSourceDescriptor source);
 typedef NovelPreviewLoader = Future<OpdsPreview> Function(
     NovelSourceDescriptor source);
 typedef NovelRemoteSearch = Future<OpdsPreview> Function(
     NovelSourceDescriptor source, OpdsPreview preview, String query);
 
-Future<List<OnlineNovel>> _books(NovelSourceDescriptor source) =>
-    OnlineNovelClient(source).books(consent: true);
+Future<OnlineNovelCatalog> _catalog(NovelSourceDescriptor source) =>
+    OnlineNovelClient(source).catalog(consent: true);
 Future<OpdsPreview> _preview(NovelSourceDescriptor source) =>
     previewOpds(source, consent: true);
 Future<OpdsPreview> _search(NovelSourceDescriptor source, OpdsPreview preview,
@@ -47,7 +53,8 @@ Future<OpdsPreview> _search(NovelSourceDescriptor source, OpdsPreview preview,
 /// Production loaders already enforce timeouts and close their HTTP clients.
 class NovelDiscoveryService {
   const NovelDiscoveryService({
-    this.booksLoader = _books,
+    this.booksLoader,
+    this.catalogLoader = _catalog,
     this.previewLoader = _preview,
     this.remoteSearch = _search,
   });
@@ -73,7 +80,8 @@ class NovelDiscoveryService {
     }
   }
 
-  final NovelBooksLoader booksLoader;
+  final NovelBooksLoader? booksLoader;
+  final NovelCatalogLoader catalogLoader;
   final NovelPreviewLoader previewLoader;
   final NovelRemoteSearch remoteSearch;
 
@@ -102,8 +110,16 @@ class NovelDiscoveryService {
           if (!isCurrent() || !await stillPresent(source) || !isCurrent() ||
               !supportsNovelDiscovery(source)) continue;
           if (source.format == 'chapter-json') {
-            final books = await booksLoader(source);
-            if (isCurrent()) results[index] = NovelSourceBooks(source, books: books);
+            final loadBooks = booksLoader;
+            if (loadBooks != null) {
+              final books = await loadBooks(source);
+              if (isCurrent()) results[index] = NovelSourceBooks(source, books: books);
+            } else {
+              final catalog = await catalogLoader(source);
+              if (isCurrent()) results[index] = NovelSourceBooks(source,
+                books: catalog.books, recommendations: catalog.recommendations,
+                rankings: catalog.rankings, updates: catalog.updates);
+            }
           } else {
             final preview = await previewLoader(source);
             if (!isCurrent()) return;

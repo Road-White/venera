@@ -209,6 +209,9 @@ abstract class CBZ {
     List<ComicChapter>? chapters;
     if (comic.chapters == null) {
       var images = await readImages(1);
+      if (images.isEmpty) {
+        throw FormatException('Cannot export "${comic.title}": no pages found');
+      }
       int i = 1;
       for (var image in images) {
         var src = _exportImageFile(image);
@@ -222,9 +225,19 @@ abstract class CBZ {
     } else {
       chapters = [];
       var allImages = <String>[];
+      if (comic.downloadedChapters.isEmpty) {
+        throw FormatException(
+          'Cannot export "${comic.title}": no downloaded chapters found',
+        );
+      }
       for (var c in comic.downloadedChapters) {
         var chapterName = comic.chapters![c];
         var images = await readImages(c);
+        if (images.isEmpty) {
+          throw FormatException(
+            'Cannot export chapter "${chapterName ?? c}": no pages found',
+          );
+        }
         final start = allImages.length + 1;
         allImages.addAll(images);
         var chapter = ComicChapter(

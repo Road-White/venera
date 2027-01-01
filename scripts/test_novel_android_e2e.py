@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 from novel_android_e2e import (find_label, find_bounds, catalog_fixture, select_download,
-                               launcher_anr_close_button, verify_app_log)
+                               launcher_anr_close_button, verify_app_log, verify_local_book_ready)
 
 
 class AccessibilityTests(unittest.TestCase):
@@ -11,6 +11,31 @@ class AccessibilityTests(unittest.TestCase):
         node = find_label(data, ["venera_ci_novel"])
         self.assertIsNotNone(node)
         self.assertEqual(find_bounds(node), ("30", "40"))
+
+    def test_local_reimport_requires_one_ready_page_two_record(self):
+        tree = ET.fromstring(
+            '<hierarchy>'
+            '<node package="com.github.wgh136.venera" content-desc="Import TXT" enabled="true" clickable="true"/>'
+            '<node package="com.github.wgh136.venera" content-desc="venera_ci_novel&#10;Page 2"/>'
+            '</hierarchy>'
+        )
+        self.assertTrue(verify_local_book_ready(tree))
+        tree[0].set("enabled", "false")
+        self.assertFalse(verify_local_book_ready(tree))
+        tree[0].set("enabled", "true")
+        tree[1].set("content-desc", "venera_ci_novel\nPage 1")
+        with self.assertRaises(AssertionError):
+            verify_local_book_ready(tree)
+        tree[1].set("content-desc", "venera_ci_novel\nPage 2")
+        extra = ET.SubElement(tree, "node", package="com.github.wgh136.venera",
+                              **{"content-desc": "venera_ci_novel\nPage 2"})
+        with self.assertRaises(AssertionError):
+            verify_local_book_ready(tree)
+        tree.remove(extra)
+        ET.SubElement(tree, "node", package="com.github.wgh136.venera",
+                      **{"content-desc": "Dismiss import message"})
+        with self.assertRaises(AssertionError):
+            verify_local_book_ready(tree)
 
     def test_exact_matches_only(self):
         data = ET.fromstring('<hierarchy><node text="Previous page"/></hierarchy>')

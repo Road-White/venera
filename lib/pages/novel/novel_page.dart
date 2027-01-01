@@ -34,8 +34,6 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
   bool _busy = true;
   List<NovelScanIssue> _localIssues = [];
   List<NovelScanIssue> _onlineIssues = [];
-  NovelScanPhase _localScanPhase = NovelScanPhase.unknown;
-  bool _localSawCandidate = false;
   int _reloadGeneration = 0;
   _NovelImportIssue? _importIssue;
   String? _pendingListedId;
@@ -71,13 +69,10 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
       _books = local.records;
       _online = online.records;
       _localIssues = local.issues;
-      _localScanPhase = local.phase;
-      _localSawCandidate = local.sawMetadataCandidate;
       _onlineIssues = online.issues;
       if (_pendingListedId != null && _books.any((book) => book.id == _pendingListedId)) {
         _pendingListedId = null;
         _importIssue = null;
-        debugPrint('novel-import:listed-after-refresh');
       }
       _busy = false;
     });
@@ -119,57 +114,29 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
     try {
       final selected = await selectFile(ext: ['txt', 'TXT']);
       if (selected == null) {
-        debugPrint('novel-import:cancelled');
         return;
       }
-      debugPrint('novel-import:picker-returned');
       stage = _NovelImportIssue.read;
       if (await File(selected.path).length() > NovelStore.maxBytes) {
         throw const FormatException('TXT exceeds the 5 MiB import limit');
       }
       final title = selected.name.replaceFirst(RegExp(r'\.txt$', caseSensitive: false), '');
       final bytes = await selected.readAsBytes();
-      debugPrint('novel-import:txt-read');
       stage = _NovelImportIssue.store;
       imported = await widget.store.importBook(title, bytes);
-      debugPrint('novel-import:stored');
     } catch (_) {
-      // Log only a fixed stage code, not a path, title, content or exception.
-      debugPrint('novel-import:failed-${stage.name}');
       if (mounted) setState(() => _importIssue = stage);
     } finally {
       await _reload();
       if (imported != null && mounted) {
         final id = imported.id;
-        if (_books.any((book) => book.id == id)) {
-          debugPrint('novel-import:listed');
-        } else {
-          debugPrint('novel-import:not-listed');
+        if (!_books.any((book) => book.id == id)) {
           setState(() {
             _importIssue = _NovelImportIssue.notListed;
             _pendingListedId = id;
           });
-          await _diagnoseMissingImport(id);
         }
       }
-    }
-  }
-
-  Future<void> _diagnoseMissingImport(String id) async {
-    final phase = _localScanPhase.name;
-    final candidates = _localSawCandidate ? 'present' : 'none';
-    final records = _books.isEmpty ? 'none' : 'present';
-    final issues = _localIssues.isEmpty ? 'none' : 'present';
-    // Only the already-confirmed stored-but-unlisted case collects this
-    // coarse, read-only diagnostic. No paths, IDs, book data, or errors.
-    try {
-      final result = await widget.store.probeImportedMetadata(id);
-      debugPrint('novel-import:probe scan=$phase candidates=$candidates '
-        'records=$records issues=$issues root=${result.rootType.name} '
-        'exists=${result.rootExists.name} metadata=${result.metadataType.name} '
-        'entry=${result.entry.name}');
-    } catch (_) {
-      debugPrint('novel-import:probe unavailable');
     }
   }
 

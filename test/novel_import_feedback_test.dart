@@ -29,18 +29,6 @@ void _picker(Future<List<String>?> Function() open) {
   addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
 }
 
-({List<String> logs, VoidCallback restore}) _captureProbeLogs() {
-  final logs = <String>[];
-  final original = debugPrint;
-  debugPrint = (String? message, {int? wrapWidth}) {
-    if (message != null && message.startsWith('novel-import:probe')) logs.add(message);
-    original(message, wrapWidth: wrapWidth);
-  };
-  void restore() => debugPrint = original;
-  addTearDown(restore);
-  return (logs: logs, restore: restore);
-}
-
 class _DelayedListingStore extends NovelStore {
   _DelayedListingStore(super.directory);
   bool hide = true;
@@ -54,9 +42,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('empty shelf imports a real fixture after deferred picker and resume', (t) async {
-    final capture = _captureProbeLogs();
-    try {
-      await t.runAsync(() async {
+    await t.runAsync(() async {
       final root = await Directory.systemTemp.createTemp('novel-import-fixture-');
       addTearDown(() => root.delete(recursive: true));
       App.cachePath = '${root.path}/cache';
@@ -84,12 +70,8 @@ void main() {
       expect(scanned.records.single.id, strict.single.id);
       expect(scanned.issues, isEmpty);
       expect(find.text('Dismiss import message'), findsNothing);
-      expect(capture.logs, isEmpty);
       expect(t.takeException(), isNull);
-      });
-    } finally {
-      capture.restore();
-    }
+    });
   });
 
   testWidgets('cancel is normal; failed selection stays visible without paths', (t) async {
@@ -148,9 +130,7 @@ void main() {
   });
 
   testWidgets('saved TXT missing from scan warns until explicit refresh sees it', (t) async {
-    final capture = _captureProbeLogs();
-    try {
-      await t.runAsync(() async {
+    await t.runAsync(() async {
       final root = await Directory.systemTemp.createTemp('novel-import-missing-list-');
       addTearDown(() => root.delete(recursive: true));
       App.cachePath = '${root.path}/cache';
@@ -167,8 +147,6 @@ void main() {
       expect(find.textContaining('TXT imported but not listed'), findsOneWidget);
       expect((await store.listBooks()).single.title, 'fixture');
       expect(await selected.readAsBytes(), content);
-      expect(capture.logs, ['novel-import:probe scan=unknown candidates=none '
-        'records=none issues=none root=directory exists=yes metadata=file entry=exactFile']);
       store.hide = false;
       await t.tap(find.text('Refresh shelf'));
       await _settle(t);
@@ -176,9 +154,6 @@ void main() {
       expect(find.textContaining('TXT imported but not listed'), findsNothing);
       expect(find.text('Dismiss import message'), findsNothing);
       expect(t.takeException(), isNull);
-      });
-    } finally {
-      capture.restore();
-    }
+    });
   });
 }

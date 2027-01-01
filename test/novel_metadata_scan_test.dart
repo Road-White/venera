@@ -129,51 +129,6 @@ void main() {
     }
   });
 
-  test('presence probe distinguishes missing and exact metadata without reading it', () async {
-    final dir = Directory('${root.path}/missing');
-    final store = NovelStore(dir);
-    final missing = await store.probeImportedMetadata('a' * 64);
-    expect(missing.rootType, NovelProbeType.missing);
-    expect(missing.rootExists, NovelProbeExists.no);
-    expect(missing.entry, NovelProbeEntry.blocked);
-    expect(await dir.exists(), isFalse);
-    final absentScan = await store.scanBooks();
-    expect(absentScan.phase, NovelScanPhase.rootAbsent);
-    expect(absentScan.sawMetadataCandidate, isFalse);
-
-    final book = await store.importBook('Fixture', utf8.encode('Original test text'));
-    final file = File('${dir.path}/${book.id}.json');
-    await file.writeAsString('{'); // Deliberately unreadable metadata.
-    final present = await store.probeImportedMetadata(book.id);
-    expect(present.rootType, NovelProbeType.directory);
-    expect(present.rootExists, NovelProbeExists.yes);
-    expect(present.metadataType, NovelProbeType.file);
-    expect(present.entry, NovelProbeEntry.exactFile);
-    expect(await file.readAsString(), '{');
-    final scan = await store.scanBooks();
-    expect(scan.phase, NovelScanPhase.listingComplete);
-    expect(scan.sawMetadataCandidate, isTrue);
-    expect(scan.records, isEmpty);
-    expect(scan.issues.single.kind, NovelScanIssueKind.invalidMetadata);
-    expect(await file.readAsString(), '{');
-  });
-
-  test('presence probe reports a linked root but will not enumerate it', () async {
-    final target = await Directory('${root.path}/target').create();
-    final original = File('${target.path}/${'a' * 64}.json');
-    await original.writeAsString('Synthetic untouched file');
-    final link = Link('${root.path}/link');
-    await link.create(target.path);
-    final store = NovelStore(Directory(link.path));
-    final probe = await store.probeImportedMetadata('a' * 64);
-    expect(probe.rootType, NovelProbeType.link);
-    expect(probe.rootExists, NovelProbeExists.yes);
-    expect(probe.metadataType, NovelProbeType.unavailable);
-    expect(probe.entry, NovelProbeEntry.blocked);
-    expect((await store.scanBooks()).phase, NovelScanPhase.rootRejected);
-    expect(await original.readAsString(), 'Synthetic untouched file');
-  }, skip: !(Platform.isLinux || Platform.isMacOS));
-
   test('bad directory path produces explicit, retryable directory issue', () async {
     final file = File('${root.path}/not-a-directory');
     await file.writeAsString('Keep this synthetic file');

@@ -50,3 +50,9 @@ python3 scripts/comic_reader_android_e2e.py android-test-output/comic-reader
 [run 53108878781 job 164461418866](https://github.com/Road-White/venera/actions/runs/53108878781/job/164461418866) 三次新桌面就绪、稳定启动30秒、Folders实际打开成功；随后 Local 三点菜单在 Android XML 中仅暴露整个 Local clickable 行（[0,275][786,412]），没有单独 more 边界。第二份实际 artifact 18389529520 SHA c323bc292e9b37cd81cc4d7c4b76b58e27fbd2371c8675de7f12cbedbed8d4e4、CRC通过；原生CBZ/收藏/翻页未进入。保留实际 XML replay fixture comic_ci_local_merged.xml，验证旧语义不能被误判为菜单。
 
 只对两个收藏相关控件增加可选独立 Semantics label：Local folder options（简繁中）、Import Add to favorites 的 Select a folder（既有翻译）。真实已有按钮、菜单、选中值、布局及未启用组件均保留。新增三项 Flutter widget 测试：320px/1.6×中英文真实独立 SemanticsAction.tap 打开现有菜单/选择真实合成值、保留原 Local/More/Add to favorites/当前值；未启用控件正常动作。短合成菜单名称避免 Flutter Ahem 对既有固定宽度弹菜单长文本尺寸的干扰，不声称实际原生大字长文本 popup 已验。脚本只按明确新标签操作，不依赖截图坐标。实际Flutter完整132/132，Python E2E23/23（comic helper9）及readiness10/10；新head待原生验证。
+
+## 第三轮真实进展：原生独立收藏操作节点已验证
+
+[run 53111042096 job 164469598479](https://github.com/Road-White/venera/actions/runs/53111042096/job/164469598479) 严格识别一次真实 Launcher ANR 后重启 AVD，三次新桌面就绪、APK 前台30s均 PASS。新生产语义实际出现独立 enabled/clickable Button Local folder options（bounds[649,296][744,391]），点击后实际 Create Folder 菜单项、New Folder 对话框均出现。随后旧测试试图匹配 Folder Name hint，但真实 EditText 文本/描述为空。Artifact 18390387967 SHA f4c2f775de0edc9b0069d5418dc94420fb8bb9db243d765751989a2d83534973、CRC通过。尚未开始导入/阅读。
+
+只根据实际 XML 调整测试定位：精确 New Folder title、Create/Import from file/Dismiss Venera 控件，唯一同dialog父节点 enabled/focusable/clickable 非password空 EditText；tap后验focused才输入仅本轮生成名称、确认真实输入值才Create。真实 XML fixture comic_ci_new_folder.xml，负向错dialog/错包/非空/重复/焦点及危险属性 fail closed。无生产 UI 或 gate 修改。本机完整132/132、Python E2E25/25（comic11）、readiness10/10。

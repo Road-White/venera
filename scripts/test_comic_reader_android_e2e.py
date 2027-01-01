@@ -134,6 +134,42 @@ class Helpers(unittest.TestCase):
         self.assertIsNone(runner.choose(tree, {"Local folder options"}, {runner.PACKAGE}, clickable=True))
         self.assertIsNone(runner.row_action(tree, "Local", "more"))
 
+    def test_actual_new_folder_dialog_scope_and_focus(self):
+        path = pathlib.Path(__file__).parent / "fixtures/comic_ci_new_folder.xml"
+        tree = ET.parse(path).getroot()
+        field = runner.folder_field(tree)
+        self.assertIsNotNone(field)
+        self.assertEqual(runner.bounds(field), (84,1133,996,1259))
+        self.assertIsNone(runner.folder_field(tree, focused=True))
+        field.set("focused", "true")
+        self.assertIs(runner.folder_field(tree, focused=True), field)
+        field.set("text", "FavoriteCI012345abcdef")
+        self.assertIsNone(runner.folder_field(tree, focused=True))
+        self.assertIs(runner.folder_field(tree, "FavoriteCI012345abcdef", focused=True), field)
+        self.assertIsNone(runner.folder_field(tree, "wrong name", focused=True))
+
+    def test_new_folder_dialog_rejects_wrong_context_and_duplicate_field(self):
+        path = pathlib.Path(__file__).parent / "fixtures/comic_ci_new_folder.xml"
+        for label in ("New Folder", "Create", "Import from file", "Dismiss"):
+            tree = ET.parse(path).getroot()
+            match = next(n for n in tree.iter("node") if n.get("content-desc") == label)
+            match.set("content-desc", "wrong " + label)
+            self.assertIsNone(runner.folder_field(tree), label)
+        for key,value in [
+            ("package", "untrusted"), ("enabled", "false"), ("focusable", "false"),
+            ("clickable", "false"), ("password", "true"), ("text", "existing"),
+            ("content-desc", "unrelated"), ("bounds", "[0,0][0,0]"),
+        ]:
+            tree = ET.parse(path).getroot()
+            field = next(n for n in tree.iter("node") if n.get("class") == "android.widget.EditText")
+            field.set(key,value)
+            self.assertIsNone(runner.folder_field(tree), key)
+        tree = ET.parse(path).getroot()
+        field = runner.folder_field(tree)
+        parent = next(p for p in tree.iter() if field in list(p))
+        parent.append(ET.Element("node", dict(field.attrib)))
+        self.assertIsNone(runner.folder_field(tree))
+
     def test_guard_precedes_device_and_fixture_actions(self):
         with patch.object(runner, "require_disposable", side_effect=AssertionError("wrong runner")), \
              patch.object(runner, "children") as children, patch.object(runner, "adb") as adb:

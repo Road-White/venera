@@ -264,6 +264,50 @@ def verified_row_action(out, step, text, button_name=None):
     tap(target)
 
 
+def folder_field(tree, expected_text="", *, focused=False):
+    """Only resolve the single editable input in the exact New Folder dialog."""
+    parents = {child: parent for parent in tree.iter() for child in parent}
+    title = choose(tree, {"New Folder"}, {PACKAGE})
+    create = choose(tree, {"Create"}, {PACKAGE}, clickable=True)
+    importer = choose(tree, {"Import from file"}, {PACKAGE}, clickable=True)
+    dismiss = choose(tree, {"Dismiss"}, {PACKAGE}, clickable=True)
+    if any(node is None for node in (title, create, importer, dismiss)):
+        return None
+    parent = parents.get(title)
+    if parent is None or not eligible(parent, {PACKAGE}):
+        return None
+    if parents.get(create) is not parent or parents.get(importer) is not parent:
+        return None
+    candidates = [node for node in tree.iter("node")
+                  if node.get("class") == "android.widget.EditText"
+                  and eligible(node, {PACKAGE})]
+    if len(candidates) != 1:
+        return None
+    field = candidates[0]
+    if (parents.get(field) is not parent
+            or field.get("focusable") != "true"
+            or field.get("clickable") != "true"
+            or field.get("password") != "false"
+            or field.get("text", "") != expected_text
+            or field.get("content-desc", "") not in ("", "Folder Name")
+            or field.get("focused") != ("true" if focused else "false")):
+        return None
+    return field
+
+
+def wait_folder_field(out, step, expected_text="", *, focused=False):
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        try:
+            field = folder_field(dump(out, step), expected_text, focused=focused)
+            if field is not None:
+                return field
+        except (subprocess.SubprocessError, ET.ParseError):
+            pass
+        time.sleep(1)
+    raise AssertionError(f"{step}: cannot verify exact New Folder EditText and focus")
+
+
 def select_fixture(out, filename):
     require(re.fullmatch(r"ComicCI[0-9a-f]{12}\.cbz", filename) is not None,
             "Unexpected fixture name")
@@ -328,10 +372,13 @@ def run(out):
     action(out, "local-folder-menu", "Local folder options")
     action(out, "create-folder", "Create Folder")
     wait_node(out, "new-folder-dialog", ["New Folder"])
-    field = wait_node(out, "folder-name", ["Folder Name"])
-    require(field.get("class") == "android.widget.EditText", "Unexpected folder field")
+    field = wait_folder_field(out, "folder-name-empty")
     tap(field)
+    wait_folder_field(out, "folder-name-focused", focused=True)
+    require(re.fullmatch(r"FavoriteCI[0-9a-f]{12}", folder) is not None,
+            "Unexpected generated folder name")
     adb("shell", "input", "text", folder)
+    wait_folder_field(out, "folder-name-entered", folder, focused=True)
     action(out, "folder-create-confirm", "Create")
     action(out, "folder-created", folder)
     action(out, "home-again", "Home")

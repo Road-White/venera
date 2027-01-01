@@ -116,10 +116,23 @@ class NovelStore {
     final id = sha256.convert(utf8.encode(text)).toString();
     await directory.create(recursive: true);
     final metadata = _file(id, 'json');
-    if (await metadata.exists()) {
-      return NovelBook.fromJson(
+    final metadataType =
+        await FileSystemEntity.type(metadata.path, followLinks: false);
+    if (metadataType != FileSystemEntityType.notFound &&
+        metadataType != FileSystemEntityType.file) {
+      throw const FormatException('Invalid book metadata file');
+    }
+    if (metadataType == FileSystemEntityType.file) {
+      final saved = NovelBook.fromJson(
         jsonDecode(await metadata.readAsString()) as Map<String, dynamic>,
       );
+      if (saved.id != id) {
+        throw const FormatException('Book ID does not match metadata file');
+      }
+      // The original bytes supplied again can repair missing content without
+      // rewriting metadata or changing the favorite/progress/title.
+      await _ensureImportText(id, text);
+      return saved;
     }
     final book = NovelBook(
       id: id,
@@ -127,9 +140,25 @@ class NovelStore {
       page: 0,
       favorite: false,
     );
-    await writeStringAtomic(_file(id, 'txt').path, text);
+    await _ensureImportText(id, text);
     await save(book);
     return book;
+  }
+
+  Future<void> _ensureImportText(String id, String text) async {
+    final file = _file(id, 'txt');
+    final type = await FileSystemEntity.type(file.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) {
+      await writeStringAtomic(file.path, text);
+      return;
+    }
+    // Never silently replace an existing conflicting file, symlink or
+    // unexpected directory. A user can recover such content independently.
+    if (type != FileSystemEntityType.file ||
+        await file.length() > maxBytes ||
+        sha256.convert(await file.readAsBytes()).toString() != id) {
+      throw const FormatException('Existing novel text does not match the import');
+    }
   }
 
   Future<List<String>> readPages(NovelBook book) async =>

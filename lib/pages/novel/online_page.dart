@@ -105,12 +105,14 @@ class _OnlineNovelPageState extends State<OnlineNovelPage> {
 
 class OnlineChaptersPage extends StatefulWidget {
   const OnlineChaptersPage({super.key, required this.client,
-    required this.book, required this.chapters, this.shelf, this.entry});
+    required this.book, required this.chapters, this.shelf, this.entry,
+    this.initialChapter});
   final OnlineShelfStore? shelf;
   final OnlineShelfEntry? entry;
   final OnlineNovelClient client;
   final OnlineNovel book;
   final List<OnlineChapter> chapters;
+  final OnlineChapter? initialChapter;
 
   @override
   State<OnlineChaptersPage> createState() => _OnlineChaptersPageState();
@@ -126,6 +128,12 @@ class _OnlineChaptersPageState extends State<OnlineChaptersPage> {
     super.initState();
     _entry = widget.entry ?? OnlineShelfEntry(sourceKey: widget.client.source.key,
       origin: widget.client.source.catalogUrl, book: widget.book);
+    final chapter = widget.initialChapter;
+    if (chapter != null && widget.chapters.contains(chapter)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_busy) _read(chapter);
+      });
+    }
   }
 
   Future<void> _save(OnlineShelfEntry entry) async {

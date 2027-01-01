@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:venera/pages/novel/novel_widgets.dart';
 import 'package:venera/foundation/novel/online.dart';
+import 'package:venera/foundation/novel/catalog.dart';
+import 'package:venera/foundation/novel/source_switch.dart';
 import 'package:venera/foundation/novel/online_shelf.dart';
 import 'package:venera/pages/novel/novel_page.dart' show NovelReaderPage;
 
@@ -106,13 +108,15 @@ class _OnlineNovelPageState extends State<OnlineNovelPage> {
 class OnlineChaptersPage extends StatefulWidget {
   const OnlineChaptersPage({super.key, required this.client,
     required this.book, required this.chapters, this.shelf, this.entry,
-    this.initialChapter});
+    this.initialChapter, this.loadSources, this.createClient});
   final OnlineShelfStore? shelf;
   final OnlineShelfEntry? entry;
   final OnlineNovelClient client;
   final OnlineNovel book;
   final List<OnlineChapter> chapters;
   final OnlineChapter? initialChapter;
+  final Future<List<NovelSourceDescriptor>> Function()? loadSources;
+  final OnlineNovelClient Function(NovelSourceDescriptor)? createClient;
 
   @override
   State<OnlineChaptersPage> createState() => _OnlineChaptersPageState();
@@ -152,6 +156,92 @@ class _OnlineChaptersPageState extends State<OnlineChaptersPage> {
     }
   }
 
+  /// Called from the reader; the original route and its progress stay intact
+  /// until the user deliberately opens an independently identified chapter.
+  Future<void> _chooseSource(BuildContext readerContext, OnlineChapter current) async {
+    final book = widget.book;
+    void notice(String en, String zh) {
+      if (readerContext.mounted) ScaffoldMessenger.of(readerContext).showSnackBar(
+        SnackBar(content: Text(_label(readerContext, en, zh))));
+    }
+    if (book.canonicalWorkId == null) {
+      notice('This source does not provide a verified cross-source work ID.',
+        '当前书源未提供可核对的跨源作品标识。');
+      return;
+    }
+    final load = widget.loadSources;
+    final shelf = widget.shelf;
+    if (load == null && shelf == null) {
+      notice('No configured alternate sources are available.', '没有可用的其他已配置书源。');
+      return;
+    }
+    final sources = await (load != null ? load() :
+      NovelCatalogStore(shelf!.directory.parent).load());
+    if (!readerContext.mounted) return;
+    final available = sources.where((source) =>
+      source.key != widget.client.source.key &&
+      source.catalogUrl != widget.client.source.catalogUrl &&
+      source.format == 'chapter-json' && source.canAccess(today: widget.client.today)).toList();
+    if (available.isEmpty) {
+      notice('No other available chapter sources.', '没有其他可用的章节书源。');
+      return;
+    }
+    final source = await showDialog<NovelSourceDescriptor>(
+      context: readerContext,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(_label(dialogContext, 'Check another source for this work', '在其他书源核对同一作品')),
+        children: [
+          for (final source in available)
+            SimpleDialogOption(onPressed: () => Navigator.pop(dialogContext, source),
+              child: Text('${source.name}\n${source.catalogUrl.host}')),
+          SimpleDialogOption(onPressed: () => Navigator.pop(dialogContext),
+            child: Text(_label(dialogContext, 'Cancel', '取消'))),
+        ],
+      ),
+    );
+    if (source == null || !readerContext.mounted ||
+        !await _consent(readerContext, source.catalogUrl) || !readerContext.mounted) return;
+    final client = widget.createClient?.call(source) ?? OnlineNovelClient(source);
+    final books = (await client.books(consent: true))
+      .where((candidate) => matchesNovelWork(book, candidate)).toList();
+    if (!readerContext.mounted) return;
+    if (books.isEmpty) {
+      notice('No verified matching work in that source.', '该书源未找到标识一致的作品。');
+      return;
+    }
+    final candidate = books.length == 1 ? books.single : await showDialog<OnlineNovel>(
+      context: readerContext,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(_label(dialogContext, 'Choose matching edition', '选择匹配版本')),
+        children: [
+          for (final candidate in books)
+            SimpleDialogOption(onPressed: () => Navigator.pop(dialogContext, candidate),
+              child: Text('${candidate.title} · ${candidate.id}')),
+          SimpleDialogOption(onPressed: () => Navigator.pop(dialogContext),
+            child: Text(_label(dialogContext, 'Cancel', '取消'))),
+        ],
+      ),
+    );
+    if (candidate == null || !readerContext.mounted ||
+        !await _consent(readerContext, candidate.chaptersUrl) || !readerContext.mounted) return;
+    final chapters = await client.chapters(candidate, consent: true);
+    if (!readerContext.mounted) return;
+    if (chapters.isEmpty) {
+      notice('The alternate source has no chapters.', '其他书源暂无章节。');
+      return;
+    }
+    final entry = await shelf?.load(source, candidate);
+    if (!readerContext.mounted) return;
+    final match = matchingNovelChapter(current, chapters);
+    // No cross-source page copying: a target book resumes only its own progress.
+    // If a chapter cannot be verified, the destination TOC allows manual choice.
+    await Navigator.of(readerContext).push<void>(MaterialPageRoute(
+      builder: (_) => OnlineChaptersPage(client: client, book: candidate,
+        chapters: chapters, shelf: shelf, entry: entry, initialChapter: match,
+        loadSources: widget.loadSources, createClient: widget.createClient),
+    ));
+  }
+
   Future<void> _read(OnlineChapter chapter) async {
     var index = widget.chapters.indexOf(chapter);
     setState(() { _busy = true; _error = null; });
@@ -168,6 +258,8 @@ class _OnlineChaptersPageState extends State<OnlineChaptersPage> {
         final shift = await Navigator.of(context).push<int>(MaterialPageRoute(
           builder: (readerContext) => NovelReaderPage(title: current.title, pages: pages,
             initialPage: initial,
+            currentSourceName: widget.client.source.name,
+            onChooseSource: () => _chooseSource(readerContext, current),
             previousChapter: index > 0 ? () => Navigator.of(readerContext).pop(-1) : null,
             nextChapter: index + 1 < widget.chapters.length ? () => Navigator.of(readerContext).pop(1) : null,
             onProgress: (page) => _save(_entry.copyWith(chapterId: current.id, page: page))),

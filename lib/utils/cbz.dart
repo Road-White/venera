@@ -189,9 +189,26 @@ abstract class CBZ {
     var cache = Directory(FilePath.join(App.cachePath, 'cbz_export'));
     if (cache.existsSync()) cache.deleteSync(recursive: true);
     cache.createSync();
+    await prepareExport(comic, cache, (chapter) {
+      return LocalManager().getImages(comic.id, comic.comicType, chapter);
+    });
+    var cbz = File(outFilePath);
+    if (cbz.existsSync()) cbz.deleteSync();
+    await _compress(cache.path, cbz.path);
+    cache.deleteSync(recursive: true);
+    return cbz;
+  }
+
+  /// Prepare the original comic files and metadata before native ZIP compression.
+  /// [readImages] is the same chapter lookup used by [export].
+  static Future<void> prepareExport(
+    LocalComic comic,
+    Directory cache,
+    Future<List<String>> Function(Object chapter) readImages,
+  ) async {
     List<ComicChapter>? chapters;
     if (comic.chapters == null) {
-      var images = await LocalManager().getImages(comic.id, comic.comicType, 1);
+      var images = await readImages(1);
       int i = 1;
       for (var image in images) {
         var src = File(image.replaceFirst('file://', ''));
@@ -207,11 +224,7 @@ abstract class CBZ {
       var allImages = <String>[];
       for (var c in comic.downloadedChapters) {
         var chapterName = comic.chapters![c];
-        var images = await LocalManager().getImages(
-          comic.id,
-          comic.comicType,
-          c,
-        );
+        var images = await readImages(c);
         allImages.addAll(images);
         var chapter = ComicChapter(
           title: chapterName!,
@@ -246,11 +259,6 @@ abstract class CBZ {
     await File(FilePath.join(cache.path, 'ComicInfo.xml')).writeAsString(
       _buildComicInfoXml(metaData),
     );
-    var cbz = File(outFilePath);
-    if (cbz.existsSync()) cbz.deleteSync();
-    await _compress(cache.path, cbz.path);
-    cache.deleteSync(recursive: true);
-    return cbz;
   }
 
   static String _buildComicInfoXml(ComicMetaData data) {

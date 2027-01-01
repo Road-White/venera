@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -83,6 +84,9 @@ class NovelBook {
 class NovelStore {
   NovelStore(this.directory);
   final Directory directory;
+  // Serialize same-ID imports across stores using this app-managed path in
+  // the current isolate. This does not lock other processes or external edits.
+  static final _importTails = <String, Future<void>>{};
   static const maxBytes = 5 * 1024 * 1024;
   static final _validId = RegExp(r'^[0-9a-f]{64}$');
 
@@ -114,12 +118,39 @@ class NovelStore {
   Future<NovelBook> importBook(String title, List<int> bytes) async {
     final text = decodeNovel(bytes);
     final id = sha256.convert(utf8.encode(text)).toString();
+    final key = _file(id, 'json').absolute.path;
+    final previous = _importTails[key] ?? Future<void>.value();
+    final done = Completer<void>();
+    _importTails[key] = done.future;
+    await previous;
+    try {
+      return await _importDecoded(title, text, id);
+    } finally {
+      done.complete();
+      if (identical(_importTails[key], done.future)) _importTails.remove(key);
+    }
+  }
+
+  Future<NovelBook> _importDecoded(String title, String text, String id) async {
     await directory.create(recursive: true);
     final metadata = _file(id, 'json');
-    if (await metadata.exists()) {
-      return NovelBook.fromJson(
+    final metadataType =
+        await FileSystemEntity.type(metadata.path, followLinks: false);
+    if (metadataType != FileSystemEntityType.notFound &&
+        metadataType != FileSystemEntityType.file) {
+      throw const FormatException('Invalid book metadata file');
+    }
+    if (metadataType == FileSystemEntityType.file) {
+      final saved = NovelBook.fromJson(
         jsonDecode(await metadata.readAsString()) as Map<String, dynamic>,
       );
+      if (saved.id != id) {
+        throw const FormatException('Book ID does not match metadata file');
+      }
+      // The original bytes supplied again can repair missing content without
+      // rewriting metadata or changing the favorite/progress/title.
+      await _ensureImportText(id, text);
+      return saved;
     }
     final book = NovelBook(
       id: id,
@@ -127,9 +158,25 @@ class NovelStore {
       page: 0,
       favorite: false,
     );
-    await writeStringAtomic(_file(id, 'txt').path, text);
+    await _ensureImportText(id, text);
     await save(book);
     return book;
+  }
+
+  Future<void> _ensureImportText(String id, String text) async {
+    final file = _file(id, 'txt');
+    final type = await FileSystemEntity.type(file.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) {
+      await writeStringAtomic(file.path, text);
+      return;
+    }
+    // Never silently replace an existing conflicting file, symlink or
+    // unexpected directory. A user can recover such content independently.
+    if (type != FileSystemEntityType.file ||
+        await file.length() > maxBytes ||
+        sha256.convert(await file.readAsBytes()).toString() != id) {
+      throw const FormatException('Existing novel text does not match the import');
+    }
   }
 
   Future<List<String>> readPages(NovelBook book) async =>

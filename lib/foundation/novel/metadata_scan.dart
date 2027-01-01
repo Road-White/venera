@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 /// Diagnostics use a known content-addressed identifier, never file paths,
 /// exception strings, metadata values, or book text.
-enum NovelScanIssueKind { directoryUnreadable, unexpectedEntry, unreadable, invalidMetadata }
+enum NovelScanIssueKind { directoryUnreadable, unexpectedEntry, unreadable, invalidMetadata, oversizedMetadata }
 
 class NovelScanIssue {
   const NovelScanIssue(this.kind, {this.recordId});
@@ -25,9 +27,10 @@ final _recordName = RegExp(r'^[a-f0-9]{64}\.json$');
 /// Never create, repair, delete, or rewrite files; never follow entry links.
 Future<NovelScanResult<T>> scanNovelMetadata<T>(
   Directory directory,
-  Future<T> Function(File) read,
-  int Function(T, T) compare,
-) async {
+  T Function(File, String) parse,
+  int Function(T, T) compare, {
+  required int maxRecordBytes,
+}) async {
   final records = <T>[];
   final issues = <NovelScanIssue>[];
   try {
@@ -50,7 +53,20 @@ Future<NovelScanResult<T>> scanNovelMetadata<T>(
         continue;
       }
       try {
-        records.add(await read(entity));
+        if (await entity.length() > maxRecordBytes) {
+          issues.add(NovelScanIssue(NovelScanIssueKind.oversizedMetadata, recordId: recordId));
+          continue;
+        }
+        // Limit the actual read too, in case a file grows after length().
+        final bytes = BytesBuilder(copy: false);
+        await for (final chunk in entity.openRead(0, maxRecordBytes + 1)) {
+          bytes.add(chunk);
+        }
+        if (bytes.length > maxRecordBytes) {
+          issues.add(NovelScanIssue(NovelScanIssueKind.oversizedMetadata, recordId: recordId));
+          continue;
+        }
+        records.add(parse(entity, utf8.decode(bytes.takeBytes())));
       } on FileSystemException {
         issues.add(NovelScanIssue(NovelScanIssueKind.unreadable, recordId: recordId));
       } on FormatException {

@@ -103,9 +103,12 @@ class NovelStore {
     return books;
   }
 
-  Future<NovelBook> _readMetadata(File file) async {
+  Future<NovelBook> _readMetadata(File file) async =>
+      _parseMetadata(file, await file.readAsString());
+
+  NovelBook _parseMetadata(File file, String text) {
     final book = NovelBook.fromJson(
-      jsonDecode(await file.readAsString()) as Map<String, dynamic>,
+      jsonDecode(text) as Map<String, dynamic>,
     );
     if (file.path != _file(book.id, 'json').path) {
       throw const FormatException('Book ID does not match metadata file');
@@ -121,7 +124,10 @@ class NovelStore {
   /// Partial, read-only result for a shelf that can display item diagnostics.
   /// The existing listBooks API remains strict.
   Future<NovelScanResult<NovelBook>> scanBooks() =>
-      scanNovelMetadata(directory, _readMetadata, _compareBooks);
+      // The recovery view bounds a single record read to the existing 5 MiB
+      // TXT limit; strict listBooks and the persisted schema are unchanged.
+      scanNovelMetadata(directory, _parseMetadata, _compareBooks,
+        maxRecordBytes: maxBytes);
 
   Future<NovelBook> importBook(String title, List<int> bytes) async {
     final text = decodeNovel(bytes);

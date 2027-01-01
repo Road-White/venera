@@ -92,7 +92,11 @@ class OnlineShelfStore {
 
   Future<OnlineShelfEntry> _read(File file) async {
     if (await file.length() > _maxEntryBytes) throw const FormatException('Online shelf entry too large');
-    final entry = OnlineShelfEntry.fromJson(jsonDecode(await file.readAsString()) as Map<String, dynamic>);
+    return _parseMetadata(file, await file.readAsString());
+  }
+
+  OnlineShelfEntry _parseMetadata(File file, String text) {
+    final entry = OnlineShelfEntry.fromJson(jsonDecode(text) as Map<String, dynamic>);
     if (_file(entry).path != file.path) throw const FormatException('Online shelf identity mismatch');
     return entry;
   }
@@ -114,7 +118,8 @@ class OnlineShelfStore {
 
   /// Partial, read-only result; keep list() strict for existing callers.
   Future<NovelScanResult<OnlineShelfEntry>> scanEntries() =>
-      scanNovelMetadata(directory, _read, _compareEntries);
+      scanNovelMetadata(directory, _parseMetadata, _compareEntries,
+        maxRecordBytes: _maxEntryBytes);
 
   Future<void> save(OnlineShelfEntry entry) async {
     final validated = OnlineShelfEntry.fromJson(entry.toJson());

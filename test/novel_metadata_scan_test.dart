@@ -100,6 +100,35 @@ void main() {
     expect(await sensitive.readAsString(), 'Synthetic private value');
   }, skip: !(Platform.isLinux || Platform.isMacOS));
 
+  test('oversized metadata is diagnosed before parsing and left intact', () async {
+    final local = NovelStore(root);
+    final healthy = await local.importBook('Healthy', utf8.encode('Healthy fixture'));
+    final online = OnlineShelfStore(root);
+    await online.directory.create();
+    final localFile = File('${root.path}/${'b' * 64}.json');
+    final onlineFile = File('${online.directory.path}/${'c' * 64}.json');
+    for (final item in [(localFile, NovelStore.maxBytes + 1), (onlineFile, 16385)]) {
+      final file = await item.$1.open(mode: FileMode.write);
+      await file.writeString('Fixture prefix');
+      await file.truncate(item.$2);
+      await file.close();
+    }
+    final localResult = await local.scanBooks();
+    expect(localResult.records.single.id, healthy.id);
+    expect(localResult.issues.single.kind, NovelScanIssueKind.oversizedMetadata);
+    expect(localResult.issues.single.recordId, 'b' * 64);
+    final onlineResult = await online.scanEntries();
+    expect(onlineResult.records, isEmpty);
+    expect(onlineResult.issues.single.kind, NovelScanIssueKind.oversizedMetadata);
+    expect(onlineResult.issues.single.recordId, 'c' * 64);
+    expect(await localFile.length(), NovelStore.maxBytes + 1);
+    expect(await onlineFile.length(), 16385);
+    for (final file in [localFile, onlineFile]) {
+      final stream = file.openRead(0, 14);
+      expect(utf8.decode(await stream.expand((part) => part).toList()), 'Fixture prefix');
+    }
+  });
+
   test('bad directory path produces explicit, retryable directory issue', () async {
     final file = File('${root.path}/not-a-directory');
     await file.writeAsString('Keep this synthetic file');

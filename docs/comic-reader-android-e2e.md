@@ -104,3 +104,38 @@ tests use the original synthetic PNG in a temporary directory through a
 scoped test IO override; both enabled and disabled builds must render the
 real RGB frame and wrong-directory input must emit no trace. The new native
 diagnostic is NOT RUN until exact-head hosted Android execution.
+
+### Sixth run: decoded frame retained, display regression reproduced
+
+PR #29 exact head `eee9041094ca7b3b2fc2bae5fe5329f5a5923826`,
+[Android run 53122392657](https://github.com/Road-White/venera/actions/runs/53122392657),
+comic job 164504353389, evidence 18395413688 (SHA-256
+`460dd7d0337d1ae60b9df5007686ef3b93c7ba80ce8673843d37bac57428a4ac`).
+The original managed bytes matched. The actual page-one image was red
+with 1/3 and the actual second image was green with 2/3. The synthetic
+favorite survived a process restart (PID 3657 -> 5421). The reopened reader
+reported 2/3, but its screen still showed the spinner and none of the three
+strict image color gates passed. The original images and Flutter provider,
+buffer, codec and frame stages all completed in both processes, including
+page-two frame-done at 10:14:26.261 in PID 5421; this does not establish that
+PhotoView displayed that frame. No common root cause with PR30 is proven.
+
+The pinned PhotoView wrapper resets its loading flag on
+`didChangeDependencies` even when resolving the same stream key, then
+returns without replacing the listener. The original reader's loading
+builder read inherited MediaQuery and theme on that wrapper's context.
+The exact old loading builder, extracted unchanged, reproduced this with
+real synthetic page-two PNG in a host Flutter test (initial 2/3 green
+31,211,45; inherited viewport change -> persistent spinner and non-green
+254,247,255; final regression 2/3 passed, one failed). Moving that builder's
+unchanged UI into its own StatelessWidget isolates inherited dependencies
+and preserves the frame: the same test now stays green across viewport,
+theme and text-scale changes at 320x640. A real first-page drag to second
+page with adjacent precache verifies the red and green pixels, and
+determinate/indeterminate progress and original error-retry interaction
+are checked. The existing NetworkError is already a child widget;
+its callback and visual behavior remain unchanged. The native triggering
+event is not established; the final cold restart 2/3 green gate is
+mandatory and must pass on a fresh actual Android emulator before claiming
+resolution. No changes to the pinned PhotoView package, SDK, cache policy,
+or reader image request path.

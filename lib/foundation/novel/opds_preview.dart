@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:venera/foundation/novel/catalog.dart';
+import 'package:venera/foundation/novel/book_metadata.dart';
 import 'package:venera/foundation/novel/store.dart';
 
 const maxOpdsBytes = 2 * 1024 * 1024;
@@ -14,7 +15,9 @@ final _githubRawDnsUrl =
     Uri.parse('https://1.1.1.1/dns-query?name=$_githubRawHost&type=A');
 
 class OpdsPublication {
-  const OpdsPublication(this.title, this.authors, {this.openTextUrl});
+  const OpdsPublication(this.title, this.authors, {this.openTextUrl,
+    this.metadata = const NovelBookMetadata()});
+  final NovelBookMetadata metadata;
   final String title;
   final List<String> authors;
   final Uri? openTextUrl;
@@ -152,7 +155,13 @@ OpdsPreview decodeOpdsPreview(List<int> bytes, {Uri? origin}) {
       final title = _text(metadata['title']);
       if (title == null) throw const FormatException('Invalid publication title');
       books.add(OpdsPublication(title, _authors(metadata['author']),
-        openTextUrl: _openTextLink(publication['links'], origin)));
+        openTextUrl: _openTextLink(publication['links'], origin),
+        metadata: NovelBookMetadata.decode({
+          'description': _text(metadata['description']),
+          'tags': metadata['subject'] is List
+              ? (metadata['subject'] as List).take(20).map((item) =>
+                  _text(item is Map ? item['name'] : item)).toList() : [],
+        }, origin ?? Uri.parse('https://example.org/'))));
     }
   }
 

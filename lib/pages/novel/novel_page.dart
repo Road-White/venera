@@ -15,6 +15,8 @@ String _label(BuildContext context, String en, String zh) =>
 
 enum NovelShelfView { library, favorites, progress }
 
+enum _NovelImportIssue { picker, read, store, notListed }
+
 class NovelLibraryPage extends StatefulWidget {
   const NovelLibraryPage({super.key, required this.store, this.view = NovelShelfView.library});
   final NovelStore store;
@@ -33,6 +35,8 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
   List<NovelScanIssue> _localIssues = [];
   List<NovelScanIssue> _onlineIssues = [];
   int _reloadGeneration = 0;
+  _NovelImportIssue? _importIssue;
+  String? _pendingListedId;
 
   @override
   void initState() {
@@ -66,6 +70,11 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
       _online = online.records;
       _localIssues = local.issues;
       _onlineIssues = online.issues;
+      if (_pendingListedId != null && _books.any((book) => book.id == _pendingListedId)) {
+        _pendingListedId = null;
+        _importIssue = null;
+        debugPrint('novel-import:listed-after-refresh');
+      }
       _busy = false;
     });
   }
@@ -96,24 +105,88 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
   }
 
   Future<void> _import() async {
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _importIssue = null;
+      _pendingListedId = null;
+    });
+    NovelBook? imported;
+    var stage = _NovelImportIssue.picker;
     try {
       final selected = await selectFile(ext: ['txt', 'TXT']);
-      if (selected == null) return;
+      if (selected == null) {
+        debugPrint('novel-import:cancelled');
+        return;
+      }
+      debugPrint('novel-import:picker-returned');
+      stage = _NovelImportIssue.read;
       if (await File(selected.path).length() > NovelStore.maxBytes) {
         throw const FormatException('TXT exceeds the 5 MiB import limit');
       }
-      await widget.store.importBook(
-        selected.name.replaceFirst(RegExp(r'\.txt$', caseSensitive: false), ''),
-        await selected.readAsBytes(),
-      );
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
-      }
+      final title = selected.name.replaceFirst(RegExp(r'\.txt$', caseSensitive: false), '');
+      final bytes = await selected.readAsBytes();
+      debugPrint('novel-import:txt-read');
+      stage = _NovelImportIssue.store;
+      imported = await widget.store.importBook(title, bytes);
+      debugPrint('novel-import:stored');
+    } catch (_) {
+      // Log only a fixed stage code, not a path, title, content or exception.
+      debugPrint('novel-import:failed-${stage.name}');
+      if (mounted) setState(() => _importIssue = stage);
     } finally {
       await _reload();
+      if (imported != null && mounted) {
+        final id = imported.id;
+        if (_books.any((book) => book.id == id)) {
+          debugPrint('novel-import:listed');
+        } else {
+          debugPrint('novel-import:not-listed');
+          setState(() {
+            _importIssue = _NovelImportIssue.notListed;
+            _pendingListedId = id;
+          });
+        }
+      }
     }
+  }
+
+  Widget _importWarning(BuildContext context, _NovelImportIssue issue) {
+    final message = switch (issue) {
+      _NovelImportIssue.picker => _label(context,
+        'Could not open the TXT file picker. Try importing again.',
+        '无法打开 TXT 文件选择器，请重新导入。'),
+      _NovelImportIssue.read => _label(context,
+        'Could not read the selected TXT or it exceeds 5 MiB. Check the file and try again.',
+        '无法读取选中的 TXT，或文件超过 5 MiB。请检查文件后重试。'),
+      _NovelImportIssue.store => _label(context,
+        'Could not import the selected TXT. Check its UTF-8 format and storage, then try again.',
+        '未能导入选中的 TXT。请检查 UTF-8 格式及存储后重试。'),
+      _NovelImportIssue.notListed => _label(context,
+        'TXT imported but not listed in the shelf. Refresh to check again.',
+        'TXT 已导入但未显示在书架，请刷新后查看。'),
+    };
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(message),
+              TextButton(
+                onPressed: () => setState(() {
+                  _importIssue = null;
+                  _pendingListedId = null;
+                }),
+                child: Text(_label(context, 'Dismiss import message', '关闭导入提示')),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _toggle(NovelBook book) async {
@@ -232,11 +305,14 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
            Expanded(
             child: ListView(
               children: [
+                if (_importIssue != null)
+                  _importWarning(context, _importIssue!),
                 if (_localIssues.isNotEmpty)
                   _scanWarning(context, true, _localIssues),
                 if (_onlineIssues.isNotEmpty)
                   _scanWarning(context, false, _onlineIssues),
-                if (_localIssues.isNotEmpty || _onlineIssues.isNotEmpty)
+                if (_localIssues.isNotEmpty || _onlineIssues.isNotEmpty ||
+                    _importIssue == _NovelImportIssue.notListed)
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
@@ -246,7 +322,7 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
                     ),
                   ),
                 if (!_busy && _localIssues.isEmpty && _onlineIssues.isEmpty &&
-                    books.isEmpty && online.isEmpty)
+                    _importIssue == null && books.isEmpty && online.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(16),
                     child: Text(empty),

@@ -155,9 +155,25 @@ class _NovelHomePageState extends State<NovelHomePage> {
               Text(_label(context, 'Source unavailable. Refresh to retry.', '此书源加载失败，可刷新重试。'))
             else ...[
               Text(_label(context, 'Source catalog', '书源书目')),
-              Text(_label(context,
-                'Recommendations, rankings and updates are not provided by this catalog format.',
-                '当前书目格式未提供每日推荐、榜单和更新栏目。')),
+              if (group.recommendations.isEmpty && group.rankings.isEmpty && group.updates.isEmpty)
+                Text(_label(context,
+                  'Recommendations, rankings and updates are not provided by this catalog.',
+                  '当前书源未提供推荐、榜单和更新栏目。')),
+              for (final section in [
+                (_label(context, 'Source recommendations', '书源推荐'), group.recommendations),
+                (_label(context, 'Source rankings', '书源榜单'), group.rankings),
+                (_label(context, 'Source updates', '书源更新'), group.updates),
+              ])
+                if (section.$2.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(section.$1, style: Theme.of(context).textTheme.titleMedium),
+                  for (final book in section.$2.take(6))
+                    NovelResultCard(result: NovelSearchResult.chapter(group.source, book),
+                      onTap: () => _open(context, widget.store, _catalog,
+                        NovelSearchResult.chapter(group.source, book))),
+                  if (section.$2.length > 6)
+                    Text(_label(context, 'Limited preview', '仅预览部分书籍')),
+                ],
               if (_results(group).isEmpty) Text(_label(context, 'No books returned', '未返回书籍')),
               for (final result in _results(group).take(10))
                 NovelResultCard(result: result, onTap: () => _open(context, widget.store, _catalog, result)),

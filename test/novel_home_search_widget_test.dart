@@ -99,7 +99,27 @@ void main() {
     expect(calls, 1);
     expect(find.text('Source catalog'), findsOneWidget);
     expect(find.text('Original book'), findsOneWidget);
-    expect(find.text('Recommendations, rankings and updates are not provided by this catalog format.'),
+    expect(find.text('Recommendations, rankings and updates are not provided by this catalog.'),
       findsOneWidget);
+  });
+
+  testWidgets('homepage uses actual explicit feed fields, not invented rankings', (tester) async {
+    final catalog = FixtureCatalog([descriptor('First')]);
+    await tester.pumpWidget(MaterialApp(home: NovelHomePage(
+      store: NovelStore(Directory.systemTemp), catalog: catalog,
+      service: NovelDiscoveryService(catalogLoader: (s) async {
+        final a = OnlineNovel('a', 'Recommended', 'Author', s.catalogUrl);
+        final b = OnlineNovel('b', 'Ranked', 'Author', s.catalogUrl);
+        return OnlineNovelCatalog([a, b], recommendations: [a], rankings: [b]);
+      }),
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Load catalogs'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue once'));
+    await tester.pumpAndSettle();
+    expect(find.text('Source recommendations'), findsOneWidget);
+    expect(find.text('Source rankings'), findsOneWidget);
+    expect(find.text('Source updates'), findsNothing);
   });
 }

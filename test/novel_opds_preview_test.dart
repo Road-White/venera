@@ -140,6 +140,29 @@ void main() {
     expect(result.publications.single.title, 'Matching book');
   });
 
+  test('GitHub Raw DNS accepts either form of the answer name', () {
+    List<int> response(String name, String address) => utf8.encode(jsonEncode({
+      'Status': 0,
+      'TC': false,
+      'Answer': [
+        {'name': name, 'type': 1, 'data': address},
+      ],
+    }));
+
+    const host = 'raw.githubusercontent.com';
+    for (final name in [host, '$host.']) {
+      expect(
+        decodeGitHubRawDnsResponse(response(name, '185.199.108.133'))
+            .single.address,
+        '185.199.108.133',
+      );
+    }
+    expect(decodeGitHubRawDnsResponse(response('other.example.', '8.8.8.8')),
+      isEmpty);
+    expect(() => decodeGitHubRawDnsResponse(response(host, '198.18.0.1')),
+      throwsFormatException);
+  });
+
   test('public-address gate rejects special-use IPv4 and all IPv6', () {
     for (final value in [
       '0.0.0.1', '10.0.0.1', '100.64.0.1', '127.0.0.1',

@@ -2,12 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:venera/foundation/novel/catalog.dart';
 import 'package:venera/foundation/novel/store.dart';
 
 const maxOpdsBytes = 2 * 1024 * 1024;
 const _maxPublications = 200;
 const _timeout = Duration(seconds: 15);
+const _githubRawHost = 'raw.githubusercontent.com';
+final _githubRawDnsUrl =
+    Uri.parse('https://1.1.1.1/dns-query?name=$_githubRawHost&type=A');
 
 class OpdsPublication {
   const OpdsPublication(this.title, this.authors, {this.openTextUrl});
@@ -265,9 +269,57 @@ Future<List<int>> fetchNovelResource(Uri url, String mimeType, int maxBytes,
       allowPlainJson: allowPlainJson);
 }
 
-// Only called with a validated query-free URL or searchOpds' single encoded query.
+Future<List<int>> downloadNovelCatalog(Uri url) {
+  validateNovelUrl(url.toString());
+  return _fetchValidatedResource(url, 'application/json', maxNovelCatalogBytes,
+      allowPlainJson: true, allowGitHubRawDnsFallback: true);
+}
+
+Future<List<InternetAddress>> _resolveGitHubRaw() async {
+  // Query only this fixed public name. The imported URL and path stay local.
+  final bytes = await _fetchValidatedResource(
+      _githubRawDnsUrl, 'application/dns-json', 4096);
+  return decodeGitHubRawDnsResponse(bytes);
+}
+
+@visibleForTesting
+List<InternetAddress> decodeGitHubRawDnsResponse(List<int> bytes) {
+  final response = jsonDecode(utf8.decode(bytes));
+  if (response is! Map<String, dynamic> ||
+      response['Status'] != 0 ||
+      response['TC'] != false ||
+      response['Answer'] is! List) {
+    throw const FormatException('Invalid GitHub Raw DNS response');
+  }
+  final addresses = <InternetAddress>[];
+  for (final answer in response['Answer'] as List) {
+    if (answer is! Map<String, dynamic> || answer['type'] != 1) {
+      continue;
+    }
+    final name = answer['name'];
+    if (name != _githubRawHost && name != '$_githubRawHost.') {
+      continue;
+    }
+    final data = answer['data'];
+    final address = data is String ? InternetAddress.tryParse(data) : null;
+    if (address == null || !isPublicPreviewAddress(address)) {
+      throw const FormatException('Invalid GitHub Raw DNS address');
+    }
+    addresses.add(address);
+  }
+  return addresses;
+}
+
+bool _isBenchmarkAddress(InternetAddress address) {
+  final bytes = address.rawAddress;
+  return address.type == InternetAddressType.IPv4 &&
+      bytes[0] == 198 &&
+      (bytes[1] == 18 || bytes[1] == 19);
+}
+
+// Only called with a validated resource URL or the fixed DNS endpoint.
 Future<List<int>> _fetchValidatedResource(Uri url, String mimeType, int maxBytes,
-    {bool allowPlainJson = false}) async {
+    {bool allowPlainJson = false, bool allowGitHubRawDnsFallback = false}) async {
   final types = {mimeType, if (allowPlainJson && mimeType == 'application/json') 'text/plain'};
   final client = HttpClient()
     ..connectionTimeout = _timeout
@@ -278,9 +330,19 @@ Future<List<int>> _fetchValidatedResource(Uri url, String mimeType, int maxBytes
     if (proxyHost != null || proxyPort != null || uri.origin != url.origin) {
       throw const SocketException('Unexpected catalog connection target');
     }
-    final addresses = await InternetAddress.lookup(
-      url.host, type: InternetAddressType.IPv4,
-    ).timeout(_timeout);
+    final literal = InternetAddress.tryParse(url.host);
+    var addresses = literal == null
+        ? await InternetAddress.lookup(url.host, type: InternetAddressType.IPv4)
+            .timeout(_timeout)
+        : [literal];
+    // Some network proxies return synthetic addresses in the benchmark range.
+    // Only a user-requested GitHub Raw configuration import can retry DNS.
+    if (allowGitHubRawDnsFallback &&
+        url.host == _githubRawHost &&
+        addresses.isNotEmpty &&
+        addresses.every(_isBenchmarkAddress)) {
+      addresses = await _resolveGitHubRaw();
+    }
     if (addresses.isEmpty || addresses.any((a) => !isPublicPreviewAddress(a))) {
       throw const SocketException('Catalog must resolve to public IPv4 addresses');
     }

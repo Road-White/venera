@@ -124,6 +124,7 @@ class OnlineChaptersPage extends StatefulWidget {
 
 class _OnlineChaptersPageState extends State<OnlineChaptersPage> {
   late OnlineShelfEntry _entry;
+  ClassicsRecovery? _recovery;
   bool _busy = false;
   String? _error;
 
@@ -133,6 +134,7 @@ class _OnlineChaptersPageState extends State<OnlineChaptersPage> {
     _entry = widget.entry ?? OnlineShelfEntry(sourceKey: widget.client.source.key,
       origin: widget.client.source.catalogUrl, book: widget.book);
     final chapter = widget.initialChapter;
+    if (chapter == null && widget.shelf != null) _checkPrevious(_entry);
     if (chapter != null && widget.chapters.contains(chapter)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_busy) _read(chapter);
@@ -140,9 +142,57 @@ class _OnlineChaptersPageState extends State<OnlineChaptersPage> {
     }
   }
 
+  Future<void> _checkPrevious(OnlineShelfEntry initial) async {
+    try {
+      final offer = await ClassicsRecovery.preview(
+        widget.shelf!, widget.client, widget.book, widget.chapters);
+      if (mounted && offer != null && identical(initial, _entry)) {
+        setState(() => _recovery = offer);
+      }
+    } catch (_) {
+      // Unreadable historical metadata must never block reading a new book.
+    }
+  }
+
+  Future<void> _copyPrevious(ClassicsRecovery offer) async {
+    setState(() { _busy = true; _error = null; });
+    final old = offer.previous;
+    try {
+      final favorite = old.favorite
+        ? _label(context, 'favorited', '已收藏')
+        : _label(context, 'not favorited', '未收藏');
+      final confirmed = await showDialog<bool>(context: context, builder: (dialog) =>
+        AlertDialog(
+          title: Text(_label(dialog, 'Copy previous progress?', '复制旧版进度？')),
+          content: SingleChildScrollView(child: Text(_label(dialog,
+            '${old.book.title} · page ${old.page + 1} · $favorite\n'
+            'Classics 1.0.0 → 1.1.0. Keep the old record. No network request.',
+            '${old.book.title} · 第 ${old.page + 1} 页 · $favorite\n'
+            '公版经典 1.0.0 → 1.1.0。保留旧记录，复制进度和收藏状态，不联网。'))),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false),
+              child: Text(_label(dialog, 'Cancel', '取消'))),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true),
+              child: Text(_label(dialog, 'Copy', '确认复制'))),
+          ],
+        ));
+      if (!mounted || confirmed != true) return;
+      _entry = await offer.copy();
+      _recovery = null;
+    } catch (_) {
+      if (mounted) {
+        _error = _label(context, 'Could not copy. Reopen the catalog to check the source and records.',
+          '复制失败，请重新打开书库核对书源和记录。');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _save(OnlineShelfEntry entry) async {
     await widget.shelf?.save(entry);
     _entry = entry;
+    _recovery = null;
   }
 
   Future<void> _favorite() async {
@@ -284,6 +334,10 @@ class _OnlineChaptersPageState extends State<OnlineChaptersPage> {
     body: ListView(children: [
       if (_busy) const LinearProgressIndicator(),
       if (_error != null) Text(_error!),
+      if (_recovery case final offer?)
+        ListTile(leading: const Icon(Icons.history),
+          title: Text(_label(context, 'Copy progress from Classics 1.0.0', '复制公版经典 1.0.0 的进度')),
+          onTap: _busy ? null : () => _copyPrevious(offer)),
       if (widget.chapters.isEmpty) Text(_label(context, 'No chapters', '暂无章节')),
       for (final chapter in widget.chapters)
         ListTile(leading: const Icon(Icons.article_outlined), title: Text(chapter.title),

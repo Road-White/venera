@@ -9,6 +9,8 @@ import 'package:venera/foundation/novel/online.dart';
 import 'package:venera/foundation/novel/opds_preview.dart';
 import 'package:venera/utils/io.dart' show FilePath, writeStringAtomic;
 
+part 'classics_recovery.dart';
+
 final _bookId = RegExp(r'^[a-zA-Z0-9_-]{1,100}$');
 final _sourceKey = RegExp(r'^[a-zA-Z][a-zA-Z0-9_]{0,79}$');
 
@@ -124,7 +126,17 @@ class OnlineShelfStore {
       scanNovelMetadata(directory, _parseMetadata, _compareEntries,
         maxRecordBytes: _maxEntryBytes);
 
-  Future<void> save(OnlineShelfEntry entry) async {
+  static Future<void> _pending = Future.value();
+
+  static Future<T> _serialize<T>(Future<T> Function() operation) {
+    final result = _pending.then((_) => operation());
+    _pending = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
+  }
+
+  Future<void> save(OnlineShelfEntry entry) => _serialize(() => _write(entry));
+
+  Future<void> _write(OnlineShelfEntry entry) async {
     final validated = OnlineShelfEntry.fromJson(entry.toJson());
     final data = jsonEncode(validated.toJson());
     if (utf8.encode(data).length > _maxEntryBytes) throw const FormatException('Online shelf entry too large');

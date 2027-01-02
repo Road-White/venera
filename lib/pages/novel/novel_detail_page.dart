@@ -6,6 +6,7 @@ import 'package:venera/foundation/novel/discovery.dart';
 import 'package:venera/foundation/novel/online.dart';
 import 'package:venera/foundation/novel/online_shelf.dart';
 import 'package:venera/foundation/novel/opds_preview.dart';
+import 'package:venera/foundation/novel/opds_shelf.dart';
 import 'package:venera/foundation/novel/store.dart';
 import 'package:venera/pages/novel/novel_page.dart' show NovelReaderPage;
 import 'package:venera/pages/novel/novel_widgets.dart';
@@ -58,9 +59,21 @@ class NovelResultCard extends StatelessWidget {
 }
 
 Future<void> openNovelDetail(BuildContext context, NovelSearchResult result,
-    {required NovelStore store, OnlineNovelClient? client}) =>
-  Navigator.of(context).push<void>(MaterialPageRoute(
-    builder: (_) => NovelDetailPage(result: result, store: store, client: client)));
+    {required NovelStore store, OnlineNovelClient? client, NovelCatalogStore? catalog}) {
+  final duration = MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero : const Duration(milliseconds: 300);
+  return Navigator.of(context).push<void>(PageRouteBuilder<void>(
+    transitionDuration: duration,
+    reverseTransitionDuration: duration,
+    pageBuilder: (_, _, _) => NovelDetailPage(
+      result: result, store: store, client: client, catalog: catalog),
+    transitionsBuilder: (_, animation, _, child) => SlideTransition(
+      position: Tween(begin: const Offset(0, 1), end: Offset.zero)
+          .chain(CurveTween(curve: Curves.easeOutCubic)).animate(animation),
+      child: child,
+    ),
+  ));
+}
 
 class NovelDetailPage extends StatefulWidget {
   const NovelDetailPage({super.key, required this.result, required this.store, this.client, this.catalog});
@@ -82,6 +95,25 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
   String? error;
   Uint8List? cover;
 
+  bool? _added;
+  bool _lookupFailed = false;
+  bool _unlinked = false;
+  int _check = 0;
+
+  Future<void> _refreshShelf() async {
+    final check = ++_check;
+    try {
+      final added = result.book != null
+          ? await shelf.lookupExact(result.source, result.book!) != null
+          : await OpdsShelf(widget.store).lookup(result.source, result.publication!) != null;
+      if (mounted && check == _check) {
+        setState(() { _added = added; _lookupFailed = false; });
+      }
+    } catch (_) {
+      if (mounted && check == _check) setState(() => _lookupFailed = true);
+    }
+  }
+
   ReadingGrant? _session;
   Future<ReadingGrant> grant() async {
     final session = _session ??= await ReadingGrant.open(
@@ -93,6 +125,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
   @override
   void initState() {
     super.initState();
+    _refreshShelf();
     if (result.book != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) run(() async { await loadChapters(); });
@@ -100,7 +133,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
     }
   }
 
-  Future<void> run(Future<void> Function() action) async {
+  Future<void> run(Future<void> Function() action, {bool adding = false}) async {
     if (busy) return;
     setState(() { busy = true; error = null; });
     try {
@@ -114,6 +147,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
           }
           error = e is ReadingAccessRequired
               ? _l(context, 'Enable reading in Source management.', '请在书源管理中启用阅读。')
+              : adding ? _l(context, 'Could not add to bookshelf. Please retry.', '加入书架失败，请重试。')
               : _l(context, 'Could not open this book. Please retry.', '无法打开书籍，请重试。');
         });
       }
@@ -153,21 +187,27 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
 
   Future<NovelBook> _import() async {
     final session = await grant();
-    return importOpdsText(result.source, result.publication!, widget.store, consent: true,
-      fetch: (url) => session.request(result.source, () => mounted,
-        () => fetchNovelResource(url, 'text/plain', NovelStore.maxBytes)));
+    final saved = await OpdsShelf(widget.store).obtain(result.source, result.publication!,
+      () => importOpdsText(result.source, result.publication!, widget.store, consent: true,
+        fetch: (url) => session.request(result.source, () => mounted,
+          () => fetchNovelResource(url, 'text/plain', NovelStore.maxBytes))));
+    if (mounted) {
+      _check++;
+      setState(() { _added = true; _unlinked = !saved.linked; });
+    }
+    return saved.book;
   }
 
   Future<void> add() async {
+    if (_added != false) return;
     if (result.book != null) {
-      final entry = await shelf.loadExact(result.source, result.book!);
       await grant();
-      if (mounted) await shelf.save(entry);
+      if (!mounted) return;
+      await shelf.ensureAdded(result.source, result.book!);
+      if (mounted) setState(() => _added = true);
     } else {
       await _import();
     }
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(_l(context, 'Added to bookshelf', '已加入书架'))));
   }
 
   Future<void> read([OnlineChapter? selected]) async {
@@ -195,6 +235,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
         builder: (_) => NovelReaderPage(title: book.title, pages: pages,
           initialPage: book.page, onProgress: (page) => widget.store.save(book.copyWith(page: page)))));
     }
+    if (mounted && !_unlinked) await _refreshShelf();
   }
 
   @override
@@ -217,11 +258,31 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
         const SizedBox(height: 16),
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (busy) const LinearProgressIndicator(),
+          if (_lookupFailed)
+            TextButton(onPressed: busy ? null : () => run(_refreshShelf),
+              child: Text(_l(context, 'Shelf status unknown. Check Bookshelf or retry.',
+                '无法确认入架状态，请查看书架或点击重试。')))
+          else if (_unlinked)
+            Text(_l(context, 'Added. Link not saved. Open from Bookshelf.',
+              '已入架，关联保存失败，请从书架打开。'))
+          else if (result.publication?.openTextUrl != null && _added == false)
+            Text(_l(context, 'No local link. If previously imported, open from Bookshelf.',
+              '未找到本地关联。若曾导入，请从书架打开。')),
           if (error != null) Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
         ]),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          OutlinedButton.icon(onPressed: busy || !canRead ? null : () => run(add),
-            icon: const Icon(Icons.bookmark_add_outlined), label: Text(_l(context, 'Add to bookshelf', '加入书架'))),
+          OutlinedButton.icon(
+            style: _added == true ? OutlinedButton.styleFrom(
+              disabledForegroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+            ) : null,
+            onPressed: busy || !canRead || _lookupFailed || _added != false ? null : () => run(add, adding: true),
+            icon: Icon(_added == true ? Icons.check_circle : Icons.bookmark_add_outlined),
+            label: Text(_lookupFailed ? _l(context, 'Check bookshelf', '请检查书架') :
+              switch (_added) {
+                true => _l(context, 'Added to bookshelf', '已加入书架'),
+                false => _l(context, 'Add to bookshelf', '加入书架'),
+                null => _l(context, 'Checking bookshelf…', '正在检查书架…'),
+              })),
           FilledButton.icon(onPressed: busy || !canRead ? null : () => run(() => read()),
             icon: const Icon(Icons.menu_book), label: Text(_l(context, 'Start reading', '开始阅读'))),
         ]),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -32,7 +33,7 @@ NovelSourceDescriptor source(
 class FixtureCatalog extends NovelCatalogStore {
   FixtureCatalog(super.novelDirectory, this.item, {this.read = false});
   final NovelSourceDescriptor item;
-  final bool read;
+  bool read;
   @override
   Future<NovelAccess> access() async => NovelAccess(
     [item],
@@ -112,6 +113,170 @@ void main() {
   final pub = OpdsPublication('Same title', const [
     'Writer',
   ], openTextUrl: Uri.parse('https://example.org/book.txt'));
+  Future<File> interrupted() async {
+    // Capture the actual on-disk reservation before any fetch, then replay
+    // that exact crash image after the first store has gone out of scope.
+    final file = File('${dir.path}/opds-links/index.json');
+    late String image;
+    await expectLater(
+      OpdsShelf(store).obtain(opds, pub, () async {
+        image = await file.readAsString();
+        throw StateError('simulated interruption');
+      }),
+      throwsStateError,
+    );
+    await file.writeAsString(image, flush: true);
+    return file;
+  }
+
+  test('active import cannot be taken over, even by another store', () async {
+    final started = Completer<void>();
+    final finish = Completer<NovelBook>();
+    final pending = OpdsShelf(store).obtain(opds, pub, () {
+      started.complete();
+      return finish.future;
+    });
+    await started.future;
+    final other = OpdsShelf(NovelStore(dir));
+    await expectLater(other.lookup(opds, pub), throwsFormatException);
+    for (final retry in [true, false]) {
+      await expectLater(
+        other.obtain(
+          opds,
+          pub,
+          () async => fail('duplicate'),
+          retryInterrupted: retry,
+        ),
+        throwsFormatException,
+      );
+    }
+    finish.complete(await store.importBook(pub.title, utf8.encode('original')));
+    final saved = await pending;
+    expect(
+      (await other.obtain(
+        opds,
+        pub,
+        () async => fail('duplicate'),
+        retryInterrupted: true,
+      )).book.id,
+      saved.book.id,
+    );
+  });
+
+  test(
+    'recovery isolates exact link, keeps progress, fails closed on errors and corruption',
+    () async {
+      final other = OpdsPublication(
+        pub.title,
+        pub.authors,
+        openTextUrl: Uri.parse('https://example.org/different.txt'),
+      );
+      final links = OpdsShelf(store);
+      final local = (await links.obtain(
+        opds,
+        other,
+        () => store.importBook(pub.title, utf8.encode('x' * 2100)),
+      )).book;
+      await store.save(local.copyWith(page: 1, favorite: true));
+      final file = await interrupted();
+      final image = await file.readAsString();
+      await expectLater(
+        links.obtain(
+          source('other', format: 'opds2'),
+          pub,
+          () async => fail('wrong source'),
+          retryInterrupted: true,
+        ),
+        throwsFormatException,
+      );
+      await expectLater(
+        links.obtain(
+          opds,
+          pub,
+          () async => throw StateError('offline'),
+          retryInterrupted: true,
+        ),
+        throwsStateError,
+      );
+      expect(await file.readAsString(), image);
+      final saved = await links.obtain(
+        opds,
+        pub,
+        () => store.importBook(pub.title, utf8.encode('x' * 2100)),
+        retryInterrupted: true,
+      );
+      expect(saved.book.page, 1);
+      expect(saved.book.favorite, isTrue);
+      expect((await links.lookup(opds, other))!.id, local.id);
+      await file.writeAsString('{');
+      await expectLater(
+        links.obtain(
+          opds,
+          pub,
+          () async => fail('invalid'),
+          retryInterrupted: true,
+        ),
+        throwsFormatException,
+      );
+      expect(await file.readAsString(), '{');
+    },
+  );
+
+  for (final revoke in [false, true]) {
+    testWidgets(
+      'cold interrupted import requires confirmation (revoked: $revoke)',
+      (t) async {
+        await t.runAsync(() async {
+          final file = await interrupted();
+          final before = await file.readAsString();
+          final reopened = NovelStore(dir);
+          final catalog = FixtureCatalog(dir, opds, read: true);
+          var calls = 0;
+          expect(await reopened.listBooks(), isEmpty);
+          await t.pumpWidget(
+            MaterialApp(
+              home: NovelDetailPage(
+                result: NovelSearchResult.opds(opds, pub),
+                store: reopened,
+                catalog: catalog,
+                opdsFetch: (url) async {
+                  expect(url, pub.openTextUrl);
+                  calls++;
+                  return utf8.encode('new synthetic book');
+                },
+              ),
+            ),
+          );
+          const retry = 'Interrupted import · Check Bookshelf or retry';
+          await waitFor(t, retry);
+          await t.tap(find.text(retry));
+          await waitFor(t, 'Retry once');
+          await t.tap(find.text('Cancel'));
+          await t.pumpAndSettle();
+          expect(calls, 0);
+          expect(await file.readAsString(), before);
+          await t.tap(find.text(retry));
+          await waitFor(t, 'Retry once');
+          if (revoke) catalog.read = false;
+          await t.tap(find.text('Retry once'));
+          if (revoke) {
+            await waitFor(t, 'Enable reading in Source management.');
+            expect(calls, 0);
+            expect(await file.readAsString(), before);
+            expect(await reopened.listBooks(), isEmpty);
+          } else {
+            await waitFor(t, 'Added to bookshelf');
+            expect(calls, 1);
+            expect(
+              (await OpdsShelf(reopened).lookup(opds, pub))!.id,
+              (await reopened.listBooks()).single.id,
+            );
+          }
+        });
+      },
+    );
+  }
+
   test(
     'OPDS association uses the exact link, verifies content and preserves progress',
     () async {

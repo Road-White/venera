@@ -76,7 +76,8 @@ Future<void> openNovelDetail(BuildContext context, NovelSearchResult result,
 }
 
 class NovelDetailPage extends StatefulWidget {
-  const NovelDetailPage({super.key, required this.result, required this.store, this.client, this.catalog});
+  const NovelDetailPage({super.key, required this.result, required this.store, this.client, this.catalog, this.opdsFetch});
+  final OpdsFetch? opdsFetch;
   final NovelCatalogStore? catalog;
   final NovelSearchResult result;
   final NovelStore store;
@@ -97,6 +98,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
 
   bool? _added;
   bool _lookupFailed = false;
+  bool _interrupted = false;
   bool _unlinked = false;
   int _check = 0;
 
@@ -107,10 +109,15 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
           ? await shelf.lookupExact(result.source, result.book!) != null
           : await OpdsShelf(widget.store).lookup(result.source, result.publication!) != null;
       if (mounted && check == _check) {
-        setState(() { _added = added; _lookupFailed = false; });
+        setState(() { _added = added; _lookupFailed = _interrupted = false; });
       }
-    } catch (_) {
-      if (mounted && check == _check) setState(() => _lookupFailed = true);
+    } catch (error) {
+      if (mounted && check == _check) {
+        setState(() {
+          _lookupFailed = true;
+          _interrupted = error is InterruptedOpdsImport;
+        });
+      }
     }
   }
 
@@ -185,15 +192,43 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
     if (mounted) setState(() => cover = Uint8List.fromList(bytes));
   }
 
-  Future<NovelBook> _import() async {
+  Future<void> _retryInterrupted() async {
+    await grant();
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(context: context, builder: (ctx) =>
+      AlertDialog(
+        title: Text(_l(ctx, 'Retry interrupted import?', '重试未完成的导入？')),
+        content: SingleChildScrollView(child: Text(
+          '${result.title} · ${result.source.name}\n${result.publication!.openTextUrl}\n\n'
+          '${_l(ctx, "Check Bookshelf first. Retry only if the book is unavailable. This may download the TXT again. Saved progress is kept.", "请先检查书架。仅在书架中找不到可用书籍时重试，可能重新下载正文，已有进度会保留。")}')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false),
+            child: Text(_l(ctx, 'Cancel', '取消'))),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true),
+            child: Text(_l(ctx, 'Retry once', '重试一次'))),
+        ],
+      ));
+    if (mounted && confirmed == true) {
+      try {
+        await _import(retryInterrupted: true);
+      } catch (_) {
+        if (mounted) await _refreshShelf();
+        rethrow;
+      }
+    }
+  }
+
+  Future<NovelBook> _import({bool retryInterrupted = false}) async {
     final session = await grant();
     final saved = await OpdsShelf(widget.store).obtain(result.source, result.publication!,
       () => importOpdsText(result.source, result.publication!, widget.store, consent: true,
         fetch: (url) => session.request(result.source, () => mounted,
-          () => fetchNovelResource(url, 'text/plain', NovelStore.maxBytes))));
+          () => widget.opdsFetch?.call(url) ??
+            fetchNovelResource(url, 'text/plain', NovelStore.maxBytes))),
+      retryInterrupted: retryInterrupted);
     if (mounted) {
       _check++;
-      setState(() { _added = true; _unlinked = !saved.linked; });
+      setState(() { _added = true; _unlinked = !saved.linked; _lookupFailed = _interrupted = false; });
     }
     return saved.book;
   }
@@ -258,7 +293,11 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
         const SizedBox(height: 16),
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (busy) const LinearProgressIndicator(),
-          if (_lookupFailed)
+          if (_interrupted)
+            TextButton(onPressed: busy || !canRead ? null : () => run(_retryInterrupted, adding: true),
+              child: Text(_l(context, 'Interrupted import · Check Bookshelf or retry',
+                '导入未完成，请先检查书架或点击重试')))
+          else if (_lookupFailed)
             TextButton(onPressed: busy ? null : () => run(_refreshShelf),
               child: Text(_l(context, 'Shelf status unknown. Check Bookshelf or retry.',
                 '无法确认入架状态，请查看书架或点击重试。')))
@@ -283,7 +322,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
                 false => _l(context, 'Add to bookshelf', '加入书架'),
                 null => _l(context, 'Checking bookshelf…', '正在检查书架…'),
               })),
-          FilledButton.icon(onPressed: busy || !canRead ? null : () => run(() => read()),
+          FilledButton.icon(onPressed: busy || !canRead || _interrupted ? null : () => run(() => read()),
             icon: const Icon(Icons.menu_book), label: Text(_l(context, 'Start reading', '开始阅读'))),
         ]),
         if (result.book != null) ExpansionTile(

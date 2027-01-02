@@ -81,7 +81,11 @@ catalog URL and exact text URL with the imported content ID. It holds at most
 1,024 links and uses no title matching. A verified local copy is reused.
 Old imports or a lost index cannot be inferred: check Bookshelf first.
 If an import is interrupted or the link cannot be committed, an unresolved
-reservation blocks repeat downloads. Successfully imported files remain
+reservation blocks automatic repeat downloads. First check Bookshelf. Only
+if the book is unavailable, open the same OPDS publication in Details and
+confirm **Retry once**. This may download the TXT again. Recovery checks the
+exact reservation and current reading grant, cannot take over an active import,
+and never clears other links. Successfully imported files remain
 available from Bookshelf. The index is not a network authorization.
 
 ## OPDS 2 one-page metadata preview

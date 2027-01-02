@@ -7,6 +7,13 @@ import 'package:venera/foundation/novel/opds_preview.dart';
 import 'package:venera/foundation/novel/store.dart';
 import 'package:venera/utils/io.dart' show FilePath, writeStringAtomic;
 
+/// A valid reservation without an active owner in the app isolate.
+class InterruptedOpdsImport implements Exception {
+  const InterruptedOpdsImport();
+  @override
+  String toString() => 'Import interrupted. Check Bookshelf before retrying.';
+}
+
 /// A URL is only a local lookup key. It never confers network permission.
 /// Keep the index outside the metadata scan, and store no URLs or titles.
 class OpdsShelf {
@@ -77,7 +84,11 @@ class OpdsShelf {
     OpdsPublication publication,
   ) async {
     if (publication.openTextUrl == null) return null;
-    final id = (await _read())[_key(source, publication)];
+    final key = _key(source, publication);
+    final id = (await _read())[key];
+    if (id == 'pending' && !_active.contains(key)) {
+      throw const InterruptedOpdsImport();
+    }
     if (id == null) return null;
     return _verified(id);
   }
@@ -89,6 +100,9 @@ class OpdsShelf {
     return store.verifiedBook(id);
   }
 
+  // All stores in the app isolate share ownership, including while the
+  // network callback runs outside the index write queue.
+  static final _active = <String>{};
   static Future<void> _tail = Future.value();
   static Future<T> _serialize<T>(Future<T> Function() operation) {
     final result = _tail.then((_) => operation());
@@ -106,11 +120,32 @@ class OpdsShelf {
   Future<({NovelBook book, bool linked})> obtain(
     NovelSourceDescriptor source,
     OpdsPublication publication,
-    Future<NovelBook> Function() acquire,
-  ) async {
+    Future<NovelBook> Function() acquire, {
+    bool retryInterrupted = false,
+  }) async {
     final key = _key(source, publication);
+    if (!_active.add(key)) throw const FormatException('Import already active');
+    try {
+      return await _obtain(key, acquire, retryInterrupted);
+    } finally {
+      _active.remove(key);
+    }
+  }
+
+  Future<({NovelBook book, bool linked})> _obtain(
+    String key,
+    Future<NovelBook> Function() acquire,
+    bool retryInterrupted,
+  ) async {
     final existing = await _serialize(() async {
       final links = await _read();
+      if (retryInterrupted) {
+        // Never delete a reservation or turn a stale dialog into a new import.
+        if (!links.containsKey(key)) {
+          throw const FormatException('Reservation missing');
+        }
+        return links[key] == 'pending' ? null : links[key];
+      }
       if (links.containsKey(key)) return links[key];
       if (links.length >= _limit) {
         throw const FormatException('OPDS index full');
@@ -137,7 +172,7 @@ class OpdsShelf {
     try {
       book = await acquire();
     } catch (_) {
-      await finish(null);
+      if (!retryInterrupted) await finish(null);
       rethrow;
     }
     try {

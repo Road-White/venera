@@ -134,6 +134,22 @@ Remote search for chapter-json (as distinct from OPDS 2) and broader source
 compatibility are follow-up work.
 Existing local TXT and OPDS flow are retained.
 
+### Copy progress after updating US Classics
+
+For `classics_us` 1.0.0 → 1.1.0, open PG #25332 or #11 from the new
+catalog. Before reading or favoriting it, select **Copy progress from
+Classics 1.0.0** on the chapter list and confirm the displayed page and
+favorite status. Cancel leaves both records unchanged. The copy is local
+and preserves the original. Opening the new catalog, TOC and text still
+requires separate consent. Never replace a catalog without reviewing the
+other sources that would be removed.
+
+This option is limited to the two audited pinned catalogs and their matching
+single-chapter editions. It requires saved chapter progress, an active current
+source and no destination file. Other versions, changed chapter links and
+existing records are not merged. The old record cannot authorize network
+access. Restoring a still-valid original configuration restores its identity.
+
 Unit/widget tests use original fixture text with no outside requests. The
 Android emulator E2E additionally verified the original first-party public
 HTTPS catalog, chapter selection, next chapter and reading after cold restart.

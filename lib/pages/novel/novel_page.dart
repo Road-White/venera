@@ -226,6 +226,12 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
     setState(() => _busy = true);
     try {
       final sources = await NovelCatalogStore(widget.store.directory).load();
+      if (mounted && ClassicsRecovery.canGuide(entry, sources)) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_label(context,
+          'Old record kept. Open this book in Classics 1.1.0 to check for a progress copy before reading.',
+          '旧记录已保留。请从公版经典 1.1.0 打开同一本书，在阅读前查看章节页是否可复制旧进度。'))));
+        return;
+      }
       final source = entry.resolveSource(sources);
       if (!mounted) return;
       await openOnlineBook(context, OnlineNovelClient(source), entry.book, shelf: _shelf);

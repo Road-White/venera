@@ -47,8 +47,8 @@ Future<OpdsPreview> _preview(NovelSourceDescriptor source) =>
 Future<OpdsPreview> _search(NovelSourceDescriptor source, OpdsPreview preview,
     String query) => searchOpds(source, preview, query, consent: true);
 
-/// Only called after the user confirms the displayed list of sources and the
-/// exact operation (including the submitted query for OPDS remote searches).
+/// Callers supply only locally enabled sources. Recheck each grant after
+/// acquiring a worker slot and before sending a submitted OPDS query.
 /// No automatic pagination, book contents, images or cross-origin links.
 /// Production loaders already enforce timeouts and close their HTTP clients.
 class NovelDiscoveryService {

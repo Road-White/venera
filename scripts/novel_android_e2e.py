@@ -111,6 +111,26 @@ def tap_label(out, step, *labels):
     tap(node)
 
 
+def tap_source_action(out, step, label):
+    # Long pinned URLs can push the second source below the fold on Pixel 6.
+    for attempt in range(4):
+        tree = dump(out, f"{step}-{attempt}")
+        node = find_label(tree, [label])
+        if node is not None and node.get("package") == PACKAGE:
+            tap(node)
+            return
+        if attempt == 3 or find_label(tree, ["Novel sources"]) is None:
+            break
+        panel = next((n for n in tree.iter("node") if n.get("scrollable") == "true"
+                      and n.get("package") == PACKAGE), None)
+        if panel is None:
+            break
+        x, y = map(int, find_bounds(panel))
+        adb("shell", "input", "swipe", str(x), str(y), str(x), str(y // 2), "400")
+        time.sleep(1)
+    raise AssertionError(f"Missing source action: {label}")
+
+
 def select_download(out, prefix, filename):
     file_node = wait_label(out, prefix + "-recent", filename, timeout=10, optional=True)
     if file_node is None:
@@ -203,7 +223,7 @@ def run_online_test(out, ref):
         raise AssertionError(f'URL import failed with visible diagnostic: {details}')
     tap_label(out, "47-confirm-online", "Import")
     wait_label(out, "48-online-source", "CI online sample")
-    tap_label(out, "49-browse-online", "Browse online novels")
+    tap_source_action(out, "49-browse-online", "Browse online novels")
     tap_label(out, "50-load-online", "Load online catalog")
     wait_label(out, "51-fetch-consent", "Access online source?")
     tap_label(out, "52-consent", "Continue")
@@ -267,14 +287,16 @@ def run_integrated_novel_test(out, ref):
     select_download(out, "new-04-picker", fixture.name)
     tap_label(out, "new-05-add-batch", "Add new sources")
     wait_label(out, "new-06-added", "CI Primary")
+    tap_source_action(out, "new-06-enable-primary", "Enable discovery: CI Primary")
+    wait_label(out, "new-06-grant-dialog", "Enable discovery and search?")
+    tap_label(out, "new-06-grant", "Enable")
+    wait_label(out, "new-06-enabled", "Revoke discovery: CI Primary")
     tap_label(out, "new-07-home", "Home")
     wait_label(out, "new-08-home", "Novel home")
     tap_label(out, "new-09-search", "Search online novels")
     wait_label(out, "new-10-search-page", "Search novels")
     adb("shell", "input", "text", "PrimaryKey")
     tap_label(out, "new-11-submit", "Search")
-    wait_label(out, "new-12-consent", "Access online sources?")
-    tap_label(out, "new-13-continue", "Continue once")
     # The exact tag occurs only in the primary edition; never guess among same-title items.
     wait_label(out, "new-14-primary-result", "CI Switch Work", timeout=75)
     wait_label(out, "new-15-source-marker", "Completed · CI Primary")
@@ -327,7 +349,8 @@ def run_integrated_novel_test(out, ref):
     adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
     tap_label(out, "new-54-novels", "Novels")
     tap_label(out, "new-55-sources", "Source management")
-    tap_label(out, "new-56-delete-primary", "Remove source: CI Primary")
+    wait_label(out, "new-55-sources-ready", "CI online sample")
+    tap_source_action(out, "new-56-delete-primary", "Remove source: CI Primary")
     wait_label(out, "new-57-confirm-delete", "Remove source?")
     tap_label(out, "new-58-delete", "Remove source")
     wait_label(out, "new-59-deleted", "Source removed. Saved books kept.")

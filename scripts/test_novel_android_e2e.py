@@ -1,11 +1,29 @@
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
-from novel_android_e2e import (find_label, find_bounds, catalog_fixture, select_download,
+from novel_android_e2e import (tap_source_action, find_label, find_bounds, catalog_fixture, select_download,
                                launcher_anr_close_button, verify_app_log, verify_local_book_ready)
 
 
 class AccessibilityTests(unittest.TestCase):
+    def test_grant_scroll_only_on_source_screen_and_tap_exact_app_label(self):
+        first = ET.fromstring(
+            '<hierarchy><node content-desc="Novel sources"/>'
+            '<node package="com.github.wgh136.venera" scrollable="true" bounds="[0,80][400,720]"/>'
+            '<node package="com.github.wgh136.venera" content-desc="Enable discovery: Other"/>'
+            '</hierarchy>')
+        second = ET.fromstring(
+            '<hierarchy><node package="com.github.wgh136.venera" '
+            'content-desc="Enable discovery: CI Primary" bounds="[0,80][400,160]"/></hierarchy>')
+        with patch("novel_android_e2e.dump", side_effect=[first, second, ET.fromstring("<hierarchy/>")]), \
+                patch("novel_android_e2e.adb") as adb, patch("novel_android_e2e.time.sleep"):
+            tap_source_action(None, "grant", "Enable discovery: CI Primary")
+            self.assertEqual(adb.call_count, 2)
+            adb.assert_called_with("shell", "input", "tap", "200", "120")
+            with self.assertRaises(AssertionError):
+                tap_source_action(None, "missing", "Enable discovery: CI Primary")
+            self.assertEqual(adb.call_count, 2)
+
     def test_label_in_semantics_and_center(self):
         data = ET.fromstring('<hierarchy><node content-desc="venera_ci_novel&#10;Page 2" bounds="[10,20][50,60]"/></hierarchy>')
         node = find_label(data, ["venera_ci_novel"])

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:venera/components/components.dart' show AppTabBar;
@@ -14,41 +12,6 @@ import 'package:venera/pages/novel/novel_widgets.dart';
 String _label(BuildContext context, String en, String zh) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
-Future<bool> _stillPresent(NovelCatalogStore catalog, NovelSourceDescriptor source) async {
-  final sources = await catalog.load();
-  // Do not reuse consent after a source's descriptor has changed or been removed.
-  return sources.any((candidate) =>
-    candidate.canAccess() && candidate.key == source.key &&
-    candidate.toJson().entries.every((e) => source.toJson()[e.key] == e.value));
-}
-
-Future<bool> _confirm(BuildContext context,
-    List<NovelSourceDescriptor> sources, String? query) async =>
-    await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
-      title: Text(_label(context, 'Access online sources?', '访问在线书源？')),
-      content: SingleChildScrollView(child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(_label(context,
-            'Continue only if you are authorized under the listed sources’ terms. Retrieve metadata only; no books or images will be downloaded.',
-            '请仅在符合下列来源使用条款且有权访问时继续。仅获取书目元数据，不下载正文或图片。')),
-          if (query != null) Text(_label(context,
-            'OPDS sources with a supported search endpoint will receive your submitted query “$query”. Other catalogs are searched locally after retrieving metadata.',
-            '支持搜索接口的 OPDS 来源将收到本次查询词“$query”；其他来源获取书目后仅在本地检索。')),
-          for (final source in sources)
-            Padding(padding: const EdgeInsets.only(top: 8),
-              child: Text('${source.name}\n${source.catalogUrl}\n${source.rightsUrl}')),
-        ],
-      )),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(dialogContext, false),
-          child: Text(_label(context, 'Cancel', '取消'))),
-        TextButton(onPressed: () => Navigator.pop(dialogContext, true),
-          child: Text(_label(context, 'Continue once', '仅访问一次'))),
-      ],
-    )) == true;
-
 List<NovelSearchResult> _results(NovelSourceBooks group) => [
   for (final book in group.books) NovelSearchResult.chapter(group.source, book),
   for (final publication in group.publications)
@@ -58,7 +21,7 @@ List<NovelSearchResult> _results(NovelSourceBooks group) => [
 Future<void> _open(BuildContext context, NovelStore store,
     NovelCatalogStore catalog, NovelSearchResult result) async {
   try {
-    if (!await _stillPresent(catalog, result.source)) {
+    if (!(await catalog.access()).allows(result.source)) {
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(_label(context, 'Source changed or removed. Refresh first.', '书源已变更或移除，请先刷新。'))));
       return;
@@ -93,7 +56,6 @@ class _NovelHomePageState extends State<NovelHomePage>
   String? _error;
   int _generation = 0;
   int _revision = 0;
-  String? _pending;
 
   NovelSourceDescriptor? get _selected =>
       _tabs == null ? null : _sources[_tabs!.index];
@@ -125,26 +87,33 @@ class _NovelHomePageState extends State<NovelHomePage>
     super.dispose();
   }
 
-  String _identity(NovelSourceDescriptor source) => jsonEncode(source.toJson());
+  NovelAccess _access = const NovelAccess([], {});
+  String? _shown;
+  String _identity(NovelSourceDescriptor source) =>
+      _access.revision(source) ?? NovelAccess.fingerprint(source);
 
   // Read local descriptors only. Never carry a preview to a changed descriptor.
   Future<void> _reload() async {
     final revision = ++_revision;
     try {
-      final sources = (await _catalog.load()).where(supportsNovelDiscovery).toList();
+      final access = await _catalog.access();
+      final sources = access.enabled;
       if (!mounted || revision != _revision) return;
       setState(() {
         _loading = false;
         _error = null;
+        final oldIds = _sources.map(_identity).toList();
+        final previous = _selected == null ? null : _identity(_selected!);
+        _access = access;
         final ids = sources.map(_identity).toList();
-        if (listEquals(ids, _sources.map(_identity).toList())) return;
+        if (listEquals(ids, oldIds)) return;
         final selected = _selected;
         final index = sources.indexWhere((s) => s.key == selected?.key);
-        if (selected == null || index < 0 || ids[index] != _identity(selected)) {
+        if (selected == null || index < 0 || ids[index] != previous) {
           _generation++;
           _busy = false;
         }
-        _groups.removeWhere((_, group) => !ids.contains(_identity(group.source)));
+        _groups.removeWhere((_, group) => !access.allows(group.source) || !oldIds.contains(_identity(group.source)));
         _tabs?.dispose();
         _sources = sources;
         _tabs = sources.isEmpty ? null : TabController(
@@ -152,6 +121,7 @@ class _NovelHomePageState extends State<NovelHomePage>
         );
         _tabs?.addListener(_onSelection);
       });
+      _onSelection();
     } catch (_) {
       if (!mounted || revision != _revision) return;
       setState(() {
@@ -159,6 +129,7 @@ class _NovelHomePageState extends State<NovelHomePage>
         _busy = _loading = false;
         _tabs?.dispose();
         _tabs = null;
+        _shown = null;
         _sources = const [];
         _groups.clear();
         _error = _label(context, 'Unable to load sources. Please retry.', '无法读取书源，请重试。');
@@ -167,7 +138,12 @@ class _NovelHomePageState extends State<NovelHomePage>
   }
 
   void _onSelection() {
-    if (_busy && _selected?.key != _pending) _cancel();
+    final source = _selected;
+    final id = source == null ? null : _identity(source);
+    if (id == _shown) return;
+    _shown = id;
+    if (_busy) _cancel();
+    if (source != null && !_groups.containsKey(source.key)) _refresh();
   }
 
   Future<void> _refresh() async {
@@ -178,16 +154,21 @@ class _NovelHomePageState extends State<NovelHomePage>
       return;
     }
     final generation = ++_generation;
-    setState(() { _busy = true; _pending = source.key; });
+    final access = _access;
+    setState(() => _busy = true);
     bool current() => mounted && generation == _generation;
     try {
-      await _reload();
-      if (!current() || !await _confirm(context, [source], null) || !current()) return;
-      final result = await widget.service.load([source], consent: true,
-        isCurrent: current, stillPresent: (s) => _stillPresent(_catalog, s));
+      final granted = access.allows(source);
+      if (!granted) {
+        await _reload();
+        return;
+      }
+      final result = await widget.service.load([source], consent: granted,
+        isCurrent: current, stillPresent: (s) async => (await _catalog.access()).retains(access, s));
       if (!current()) return;
       await _reload();
-      if (current() && result.isNotEmpty) {
+      if (current() && result.isNotEmpty &&
+          (await _catalog.access()).retains(access, source) && current()) {
         setState(() => _groups[source.key] = result.single);
       }
     } catch (_) {
@@ -207,7 +188,7 @@ class _NovelHomePageState extends State<NovelHomePage>
     appBar: novelAppbar(context, Text(_label(context, 'Novel home', '小说主页'))),
     body: Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 0), child: Column(children: [
       InkWell(
-        onTap: _busy ? null : () => Navigator.of(context).push<void>(MaterialPageRoute(
+        onTap: () => Navigator.of(context).push<void>(MaterialPageRoute(
           builder: (_) => NovelSearchPage(store: widget.store, service: widget.service,
             catalog: _catalog, history: widget.history))),
         borderRadius: BorderRadius.circular(12),
@@ -224,7 +205,7 @@ class _NovelHomePageState extends State<NovelHomePage>
         if (_busy) TextButton(onPressed: _cancel,
           child: Text(_label(context, 'Cancel', '取消')))
         else TextButton.icon(onPressed: _loading ? null : _refresh, icon: const Icon(Icons.refresh),
-          label: Text(_label(context, 'Load catalog', '加载书目'))),
+          label: Text(_label(context, 'Refresh', '刷新'))),
       ]),
       if (_loading || _busy) const LinearProgressIndicator(),
       if (_error != null) Text(_error!),
@@ -241,8 +222,8 @@ class _NovelHomePageState extends State<NovelHomePage>
         )),
       ] else if (!_loading && _error == null)
         Expanded(child: ListView(children: [Text(_label(context,
-          'No eligible sources. Import a reviewed chapter JSON or OPDS 2 source in source management.',
-          '暂无可用书源，请在书源管理中导入已复核的章节 JSON 或 OPDS 2 来源。'))])),
+          'No eligible sources. Enable a reviewed source in Source management.',
+          '暂无可用书源，请在书源管理中启用已复核的书源。'))])),
     ])),
   );
 
@@ -263,8 +244,7 @@ class _NovelHomePageState extends State<NovelHomePage>
     padding: const EdgeInsets.symmetric(vertical: 8),
     children: [
       if (group == null)
-        Text(_label(context, 'Load this catalog to discover books. Switching tabs stays offline.',
-          '点击加载书目查看当前书源，切换标签不会联网。'))
+        Text(_busy ? '' : _label(context, 'Refresh to retry.', '点击刷新重试。'))
       else
         Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
           crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -387,27 +367,31 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
       return;
     }
     final terms = input.trim();
-    // Make room for the consent dialog and results on narrow mobile screens.
+    // Make room for results on narrow mobile screens.
     FocusScope.of(context).unfocus();
     final generation = ++_generation;
     setState(() { _busy = true; _error = null; });
     bool current() => mounted && generation == _generation;
     try {
-      final sources = (await _catalog.load())
-          .where(supportsNovelDiscovery).toList();
+      final access = await _catalog.access();
+      final sources = access.enabled;
       if (!current()) return;
       if (sources.isEmpty) {
         setState(() => _error = _label(context,
-          'No eligible sources. Import a reviewed source first.', '暂无可用书源，请先导入已复核的来源。'));
+          'No eligible sources. Enable a reviewed source in Source management.', '暂无可用书源，请在书源管理中启用已复核的书源。'));
         return;
       }
-      if (!await _confirm(context, sources, terms) || !current()) return;
       await _saveHistory(NovelSearchHistory.withQuery(_terms, terms));
       if (!current()) return;
       setState(() { _submitted = terms; _groups = null; });
-      final groups = await widget.service.load(sources, consent: true, query: terms,
-        isCurrent: current, stillPresent: (source) => _stillPresent(_catalog, source));
-      if (current()) setState(() => _groups = groups);
+      final groups = await widget.service.load(sources, consent: sources.every(access.allows), query: terms,
+        isCurrent: current, stillPresent: (source) async => (await _catalog.access()).retains(access, source));
+      if (!current()) return;
+      final latest = await _catalog.access();
+      if (current()) {
+        setState(() => _groups =
+            groups.where((g) => latest.retains(access, g.source)).toList());
+      }
     } catch (_) {
       if (current()) setState(() => _error = _label(context, 'Search failed. Please retry.', '搜索失败，请重试。'));
     } finally {

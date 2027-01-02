@@ -19,6 +19,8 @@ class FixtureCatalogStore extends NovelCatalogStore {
 
   @override
   Future<List<NovelSourceDescriptor>> load({DateTime? today}) async => sources;
+  @override
+  Future<NovelAccess> access() async => NovelAccess(await load(), const {});
 }
 
 void main() {
@@ -67,7 +69,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Review expired. Import an updated catalog.'), findsOneWidget);
     final button = find.text('Preview metadata');
-    await tester.scrollUntilVisible(button, 180,
+    await tester.scrollUntilVisible(button.hitTestable(), 180,
       scrollable: find.descendant(of: find.byType(ListView),
         matching: find.byType(Scrollable)).first);
     expect(button, findsOneWidget);

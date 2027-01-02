@@ -53,15 +53,15 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
     }
   }
 
-  Future<void> _toggle(NovelSourceDescriptor source) async {
-    final enable = !_access.allows(source);
+  Future<void> _toggle(NovelSourceDescriptor source, {bool upgrade = false}) async {
+    final enable = upgrade || !_access.allows(source);
     if (enable) {
       final scope = _label(context,
-        'Enable only if authorized. This device will remember your choice and automatically fetch metadata on discovery and submitted searches. Supported OPDS endpoints receive submitted search terms. Reading text requires separate confirmation. Revoke here at any time.',
-        '请仅在有权访问时启用。本机将记住选择，进入发现或提交搜索时自动获取书目。支持搜索的 OPDS 接口将收到提交的关键词。读取正文仍需另行确认，可随时在此撤销授权。');
+        'Enable only if authorized. This device will remember your choice and automatically fetch metadata on discovery and submitted searches. Supported OPDS endpoints receive submitted search terms. Details load chapter lists automatically and covers on request. Opening or changing chapters fetches text. Reading or adding an OPDS book imports its open TXT locally. Revoke here at any time.',
+        '请仅在有权访问时启用。本机将记住选择，进入发现或提交搜索时自动获取书目。支持搜索的 OPDS 接口将收到提交的关键词。详情自动获取目录，封面按需加载。打开书籍、续读或切章将加载正文。阅读或加入 OPDS 书籍会下载开放 TXT 到本地。可随时在此撤销授权。');
       final confirmed = await showDialog<bool>(context: context, builder: (ctx) =>
         AlertDialog(
-          title: Text(_label(ctx, 'Enable discovery and search?', '启用发现与搜索？')),
+          title: Text(_label(ctx, 'Enable discovery, search and reading?', '启用发现、搜索与阅读？')),
           content: SingleChildScrollView(child: Text(
             '${source.name} · ${source.catalogUrl.host}\n${source.catalogUrl}\n\n'
             '${_label(ctx, "Rights and terms", "授权及条款")}\n${source.rightsUrl}\n\n'
@@ -77,7 +77,7 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
     }
     setState(() => _busy = true);
     try {
-      await widget.store.setEnabled(source, enable);
+      await widget.store.setEnabled(source, enable, reading: enable);
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -235,10 +235,19 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
       setState(() => _actionError = _label(context, 'Source review expired. Import an updated catalog.', '书源复核已过期，请导入新版书源。'));
       return;
     }
+    ReadingGrant? grant;
+    if (_access.canRead(source)) {
+      try {
+        grant = await ReadingGrant.open(widget.store, source);
+      } catch (_) {
+        if (mounted) await _load();
+        return;
+      }
+    }
     final client = widget.onlineClient?.call(source) ?? OnlineNovelClient(source);
     if (!mounted) return;
     await Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (_) => OnlineNovelPage(client: client,
+      builder: (_) => OnlineNovelPage(client: client, grant: grant,
         shelf: widget.bookStore == null ? null : OnlineShelfStore(widget.bookStore!.directory)),
     ));
   }
@@ -308,8 +317,8 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
       padding: const EdgeInsets.all(12),
       children: [
         Text(_label(context,
-          'Importing descriptors does not connect to any source. Enable reviewed sources individually for automatic discovery and submitted searches.',
-          '导入配置不会连接任何来源。逐个启用已复核的书源后，发现页自动加载书目，提交搜索时查询已启用的书源。')),
+          'Importing descriptors does not connect to any source. Enable reviewed sources individually for discovery, search and reading.',
+          '导入配置不会连接任何来源。逐个启用已复核的书源后，可自动获取书目、搜索和阅读。')),
         if (_busy && !_confirmingRemoval) const LinearProgressIndicator(),
         if (_error != null) Text(_error!),
         if (_actionError != null) Padding(
@@ -352,9 +361,12 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
                       onPressed: _busy ? null : () => _toggle(source),
                       icon: Icon(_access.allows(source) ? Icons.check_circle : Icons.public),
                       label: Text(_access.allows(source)
-                        ? _label(context, 'Revoke discovery: ${source.name}', '撤销发现与搜索授权：${source.name}')
-                        : _label(context, 'Enable discovery: ${source.name}', '启用发现与搜索：${source.name}')),
+                        ? _label(context, 'Revoke access: ${source.name}', '撤销授权：${source.name}')
+                        : _label(context, 'Enable source: ${source.name}', '启用书源：${source.name}')),
                     ),
+                  if (_access.allows(source) && !_access.canRead(source))
+                    TextButton(onPressed: _busy ? null : () => _toggle(source, upgrade: true),
+                      child: Text(_label(context, 'Enable reading', '启用阅读'))),
                   Text('${source.key} · ${source.format} · v${source.version}'),
                   Text(source.status == 'disabled'
                     ? _label(context, 'Disabled', '已禁用')

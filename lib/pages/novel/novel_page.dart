@@ -234,7 +234,10 @@ class _NovelLibraryPageState extends State<NovelLibraryPage> {
       }
       final source = entry.resolveSource(sources);
       if (!mounted) return;
-      await openOnlineBook(context, OnlineNovelClient(source), entry.book, shelf: _shelf);
+      final grant = await ReadingGrant.open(NovelCatalogStore(widget.store.directory), source);
+      if (!mounted) return;
+      await openOnlineBook(context, OnlineNovelClient(source), entry.book,
+        shelf: _shelf, grant: grant, resume: true);
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$error')));
     } finally { await _reload(); }

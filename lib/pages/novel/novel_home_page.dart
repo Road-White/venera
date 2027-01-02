@@ -6,6 +6,8 @@ import 'package:venera/foundation/novel/discovery.dart';
 import 'package:venera/foundation/novel/novel_search_history.dart';
 import 'package:venera/foundation/novel/novel_search_service.dart';
 import 'package:venera/foundation/novel/store.dart';
+import 'package:venera/foundation/novel/online_shelf.dart';
+import 'package:venera/foundation/novel/source_switch.dart';
 import 'package:venera/pages/novel/novel_detail_page.dart';
 import 'package:venera/pages/novel/novel_widgets.dart';
 
@@ -19,14 +21,19 @@ List<NovelSearchResult> _results(NovelSourceBooks group) => [
 ];
 
 Future<void> _open(BuildContext context, NovelStore store,
-    NovelCatalogStore catalog, NovelSearchResult result) async {
+    NovelCatalogStore catalog, NovelSearchResult result,
+    {List<NovelSearchResult> matches = const []}) async {
   try {
-    if (!(await catalog.access()).allows(result.source)) {
+    final access = await catalog.access();
+    if (!access.allows(result.source)) {
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(_label(context, 'Source changed or removed. Refresh first.', '书源已变更或移除，请先刷新。'))));
       return;
     }
-    if (context.mounted) await openNovelDetail(context, result, store: store);
+    final chosen = await preferredEdition(result, matches, access, OnlineShelfStore(store.directory));
+    if (context.mounted && ModalRoute.of(context)?.isCurrent == true) {
+      await openNovelDetail(context, chosen, store: store);
+    }
   } catch (_) {
     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(_label(context, 'Could not open book. Please retry.', '无法打开书籍，请重试。'))));
@@ -461,7 +468,7 @@ class _NovelSearchPageState extends State<NovelSearchPage> {
                 '部分书源仅返回有限书目元数据。')),
             if (results.isEmpty) Text(_label(context, 'No matching novels', '未找到匹配小说')),
             for (final result in results)
-              NovelResultCard(result: result, onTap: () => _open(context, widget.store, _catalog, result)),
+              NovelResultCard(result: result, onTap: () => _open(context, widget.store, _catalog, result, matches: results)),
           ],
         ])),
       ]),

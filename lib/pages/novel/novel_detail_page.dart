@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:venera/foundation/novel/catalog.dart';
 import 'package:venera/foundation/novel/discovery.dart';
 import 'package:venera/foundation/novel/online.dart';
 import 'package:venera/foundation/novel/online_shelf.dart';
@@ -62,7 +63,8 @@ Future<void> openNovelDetail(BuildContext context, NovelSearchResult result,
     builder: (_) => NovelDetailPage(result: result, store: store, client: client)));
 
 class NovelDetailPage extends StatefulWidget {
-  const NovelDetailPage({super.key, required this.result, required this.store, this.client});
+  const NovelDetailPage({super.key, required this.result, required this.store, this.client, this.catalog});
+  final NovelCatalogStore? catalog;
   final NovelSearchResult result;
   final NovelStore store;
   final OnlineNovelClient? client;
@@ -80,19 +82,23 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
   String? error;
   Uint8List? cover;
 
-  Future<bool> consent(Uri uri) async =>
-    await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
-      title: Text(_l(context, 'Access online source?', '访问在线书源？')),
-      content: SingleChildScrollView(child: Text(_l(context,
-        'Continue only if authorized to access under the source terms. One HTTPS request:\n$uri',
-        '仅在符合来源条款且有权访问时继续。将发出一次 HTTPS 请求：\n$uri'))),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(dialogContext, false),
-          child: Text(_l(context, 'Cancel', '取消'))),
-        TextButton(onPressed: () => Navigator.pop(dialogContext, true),
-          child: Text(_l(context, 'Continue', '继续'))),
-      ],
-    )) == true;
+  ReadingGrant? _session;
+  Future<ReadingGrant> grant() async {
+    final session = _session ??= await ReadingGrant.open(
+      widget.catalog ?? NovelCatalogStore(widget.store.directory), result.source);
+    await session.check(result.source);
+    return session;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (result.book != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) run(() async { await loadChapters(); });
+      });
+    }
+  }
 
   Future<void> run(Future<void> Function() action) async {
     if (busy) return;
@@ -100,17 +106,31 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
     try {
       await action();
     } catch (e) {
-      if (mounted) setState(() => error = '$e');
+      if (mounted) {
+        setState(() {
+          if (e is ReadingAccessRequired) {
+            chapters = null;
+            _session = null;
+          }
+          error = e is ReadingAccessRequired
+              ? _l(context, 'Enable reading in Source management.', '请在书源管理中启用阅读。')
+              : _l(context, 'Could not open this book. Please retry.', '无法打开书籍，请重试。');
+        });
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
-  Future<bool> loadChapters() async {
-    if (!result.source.canAccess()) throw const FormatException('Source is not available');
+  Future<bool>? _tocRequest;
+  Future<bool> loadChapters() =>
+      _tocRequest ??= _fetchChapters().whenComplete(() => _tocRequest = null);
+
+  Future<bool> _fetchChapters() async {
+    final session = await grant();
     if (chapters != null) return true;
-    if (!await consent(result.book!.chaptersUrl) || !mounted) return false;
-    final loaded = await client.chapters(result.book!, consent: true);
+    final loaded = await session.request(client.source, () => mounted,
+      () => client.chapters(result.book!, consent: true));
     if (!mounted) return false;
     setState(() => chapters = loaded);
     return true;
@@ -125,19 +145,26 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
     final mime = uri.path.toLowerCase().endsWith('.png') ? 'image/png' :
       RegExp(r'\.jpe?g$').hasMatch(uri.path.toLowerCase()) ? 'image/jpeg' : null;
     if (mime == null) throw const FormatException('Only PNG and JPEG covers are supported');
-    if (!await consent(uri) || !mounted) return;
-    final bytes = await fetchNovelResource(uri, mime, 1024 * 1024);
+    final session = await grant();
+    final bytes = await session.request(result.source, () => mounted,
+      () => fetchNovelResource(uri, mime, 1024 * 1024));
     if (mounted) setState(() => cover = Uint8List.fromList(bytes));
+  }
+
+  Future<NovelBook> _import() async {
+    final session = await grant();
+    return importOpdsText(result.source, result.publication!, widget.store, consent: true,
+      fetch: (url) => session.request(result.source, () => mounted,
+        () => fetchNovelResource(url, 'text/plain', NovelStore.maxBytes)));
   }
 
   Future<void> add() async {
     if (result.book != null) {
-      final entry = await shelf.load(result.source, result.book!);
-      await shelf.save(entry);
+      final entry = await shelf.loadExact(result.source, result.book!);
+      await grant();
+      if (mounted) await shelf.save(entry);
     } else {
-      final link = result.publication?.openTextUrl;
-      if (link == null || !await consent(link) || !mounted) return;
-      await importOpdsText(result.source, result.publication!, widget.store, consent: true);
+      await _import();
     }
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(_l(context, 'Added to bookshelf', '已加入书架'))));
@@ -148,17 +175,20 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
       if (!await loadChapters() || !mounted) return;
       final loaded = chapters!;
       if (loaded.isEmpty) throw const FormatException('No chapters available');
-      final entry = await shelf.load(result.source, result.book!);
+      final entry = await shelf.loadExact(result.source, result.book!);
       if (!mounted) return;
-      final initial = selected ?? loaded.firstWhere(
-        (chapter) => chapter.id == entry.chapterId, orElse: () => loaded.first);
+      final initial = selected ?? resumeChapter(entry, loaded);
+      if (initial == null) {
+        setState(() => error = _l(context,
+          'Saved chapter missing. Select a chapter to continue.',
+          '上次章节已不存在，请从目录选择章节。'));
+        return;
+      }
       await Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (_) => OnlineChaptersPage(client: client, book: result.book!,
-          chapters: loaded, entry: entry, shelf: shelf, initialChapter: initial)));
+          chapters: loaded, entry: entry, shelf: shelf, grant: _session!, initialChapter: initial)));
     } else {
-      final link = result.publication?.openTextUrl;
-      if (link == null || !await consent(link) || !mounted) return;
-      final book = await importOpdsText(result.source, result.publication!, widget.store, consent: true);
+      final book = await _import();
       final pages = await widget.store.readPages(book);
       if (!mounted) return;
       await Navigator.of(context).push<void>(MaterialPageRoute(
@@ -199,9 +229,9 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
           key: const PageStorageKey<String>('novel-detail-toc'),
           title: Text(_l(context, 'Table of contents', '目录')),
           children: [
-            if (chapters == null)
+            if (!busy && chapters == null)
               TextButton(onPressed: busy || !canRead ? null : () => run(() async { await loadChapters(); }),
-                child: Text(_l(context, 'Load chapters', '加载目录'))),
+                child: Text(_l(context, 'Retry chapters', '重试加载目录'))),
             if (chapters?.isEmpty == true) Text(_l(context, 'No chapters available', '暂无章节')),
             for (final chapter in chapters ?? const <OnlineChapter>[])
               ListTile(title: Text(chapter.title), onTap: busy || !canRead ? null : () => run(() => read(chapter))),

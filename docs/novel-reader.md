@@ -44,9 +44,9 @@ sources remain disabled, and active entries alone do not permit networking.
 
 ## Home discovery and submitted searches
 
-In **Source management**, choose **Enable discovery** for each reviewed
+In **Source management**, choose **Enable source** for each reviewed
 chapter-json or OPDS 2 source. Review its host and terms first. Import alone
-does not enable it. **Revoke discovery** stops future home requests without
+does not enable it. **Revoke access** stops future grant-based requests without
 removing books. A local, device-only grant is tied to the full descriptor.
 Replacing it with changed metadata or removing and re-importing it requires
 new approval. Expired reviews cannot be used.
@@ -56,7 +56,19 @@ cancel. Submitting a search (including selecting a history entry) queries all
 enabled sources, up to four at a time. Supported OPDS 2 endpoints receive the
 submitted keywords. Other catalogs are filtered locally. Typing sends nothing.
 Cancel or revoke discards late results but cannot recall a request already sent.
-This grant does not authorize chapter lists, text downloads or reading.
+Older discovery-only grants stay metadata-only. Choose **Enable reading** to
+upgrade explicitly. New grants include chapter lists on opening details,
+covers on request, chapter text on start/resume/selection/navigation, and
+local import of an eligible OPDS TXT on reading or adding it. Discovery and
+search never prefetch text. OPDS publications do not invent a chapter list.
+
+For search matches with identical canonical work ID, title and author, use
+the first reading-enabled edition in catalog order, preferring an edition
+with saved reading progress. Ambiguous editions keep the selected result.
+A source tab opens its own book. Shelf resume verifies the original source,
+live edition, chapter ID and saved logical page. Missing chapters lead to
+manual selection without overwriting the saved page. A changed edition or
+unavailable page stops automatic resume. No progress is copied across sources.
 
 ## OPDS 2 one-page metadata preview
 
@@ -133,8 +145,7 @@ to a JSON feed. Example metadata contracts (original samples):
 ```
 
 Select Browse online novels, then Load online catalog, filter the current feed
-by title/author, open the book's chapter list, and select a chapter. Each action
-requires explicit consent and one HTTPS GET. Chapter is strict UTF-8 text,
+by title/author, open the book's chapter list, and select a chapter. Without a reading grant this manual preview retains one-shot confirmation. Chapter is strict UTF-8 text,
 rendered directly in the existing text reader with logical pagination, text
 search and font controls; no whole-book download or local TXT import.
 Only same-origin links with no credentials/query/fragment, public IPv4 DNS
@@ -144,8 +155,7 @@ No automatic background access, scraping or executable source rules. Search
 currently filters the loaded catalog rather than querying a remote search API;
 online books appear in the same library once read or favorited; only metadata,
 source identity, last chapter ID and logical page persist in a separate atomic
-online shelf. A removed/changed/disabled source cannot be reopened; consent
-is required on every TOC/read request and previous/next chapter navigation.
+online shelf. A removed/changed/disabled source cannot be reopened. Each granted request and result is checked against the same local authorization revision.
 Remote search for chapter-json (as distinct from OPDS 2) and broader source
 compatibility are follow-up work.
 Existing local TXT and OPDS flow are retained.
@@ -156,8 +166,7 @@ For `classics_us` 1.0.0 → 1.1.0, open PG #25332 or #11 from the new
 catalog. Before reading or favoriting it, select **Copy progress from
 Classics 1.0.0** on the chapter list and confirm the displayed page and
 favorite status. Cancel leaves both records unchanged. The copy is local
-and preserves the original. Opening the new catalog, TOC and text still
-requires separate consent. Never replace a catalog without reviewing the
+and preserves the original. Use the source management browser to reach the chapter list before starting the book. Never replace a catalog without reviewing the
 other sources that would be removed.
 
 This option is limited to the two audited pinned catalogs and their matching

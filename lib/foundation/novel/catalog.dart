@@ -178,6 +178,11 @@ class NovelAccess {
       source.canAccess() && (source.format == 'chapter-json' || source.format == 'opds2')
           ? grants[fingerprint(source)] : null;
 
+  // Original 32-hex revisions remain metadata-only. The prefix is local,
+  // checksummed and never accepted by the source JSON decoder.
+  bool canRead(NovelSourceDescriptor source) =>
+      revision(source)?.startsWith('read:') == true;
+
   bool allows(NovelSourceDescriptor source) => revision(source) != null;
   List<NovelSourceDescriptor> get enabled => sources.where(allows).toList();
 
@@ -237,7 +242,7 @@ class NovelCatalogStore {
       if (data is! Map || data['grants'] is! Map) return {};
       final raw = data['grants'] as Map;
       if (raw.length > _maxSources || raw.values.any((v) =>
-          v is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(v))) {
+          v is! String || !RegExp(r'^(?:read:)?[a-f0-9]{32}$').hasMatch(v))) {
         return {};
       }
       final grants = Map<String, String>.from(raw);
@@ -255,7 +260,7 @@ class NovelCatalogStore {
     return NovelAccess(sources, await _readGrants(sources));
   });
 
-  Future<void> setEnabled(NovelSourceDescriptor selected, bool enabled) => _mutate(() async {
+  Future<void> setEnabled(NovelSourceDescriptor selected, bool enabled, {bool reading = false}) => _mutate(() async {
     final sources = await load();
     final id = NovelAccess.fingerprint(selected);
     final grants = await _readGrants(sources);
@@ -265,7 +270,7 @@ class NovelCatalogStore {
         throw const FormatException('Source changed or unavailable');
       }
       final random = Random.secure();
-      grants[id] = List.generate(16, (_) =>
+      grants[id] = (reading ? 'read:' : '') + List.generate(16, (_) =>
         random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
     } else {
       grants.remove(id);
@@ -335,4 +340,41 @@ class NovelCatalogStore {
     }
     await writeStringAtomic(file.path, encoded);
   }
+}
+
+/// A single reading session cannot silently inherit a later re-authorization.
+class ReadingGrant {
+  ReadingGrant._(this.store, this.source, this._snapshot);
+  final NovelCatalogStore store;
+  final NovelSourceDescriptor source;
+  final NovelAccess _snapshot;
+
+  static Future<ReadingGrant> open(NovelCatalogStore store, NovelSourceDescriptor source) async {
+    final snapshot = await store.access();
+    if (!snapshot.canRead(source)) throw const ReadingAccessRequired();
+    return ReadingGrant._(store, source, snapshot);
+  }
+
+  Future<void> check(NovelSourceDescriptor target) async {
+    if (NovelAccess.fingerprint(target) != NovelAccess.fingerprint(source) ||
+        !(await store.access()).retains(_snapshot, source)) {
+      throw const ReadingAccessRequired();
+    }
+  }
+
+  Future<T> request<T>(NovelSourceDescriptor target, bool Function() active,
+      Future<T> Function() fetch) async {
+    await check(target);
+    if (!active()) throw const ReadingAccessRequired();
+    final result = await fetch();
+    await check(target);
+    if (!active()) throw const ReadingAccessRequired();
+    return result;
+  }
+}
+
+class ReadingAccessRequired implements Exception {
+  const ReadingAccessRequired();
+  @override
+  String toString() => 'Enable reading in Source management. / 请在书源管理中启用阅读。';
 }

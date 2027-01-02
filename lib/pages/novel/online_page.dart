@@ -23,22 +23,36 @@ Future<bool> _consent(BuildContext context, Uri url) async =>
     ],
   )) == true;
 
-/// Reopen a saved or selected book only after explicit TOC consent.
+/// The separate manual preview retains one-shot consent. A shelf reopen
+/// additionally verifies the saved edition against the current catalog.
 Future<void> openOnlineBook(BuildContext context, OnlineNovelClient client,
-    OnlineNovel book, {OnlineShelfStore? shelf}) async {
-  if (!await _consent(context, book.chaptersUrl) || !context.mounted) return;
-  final chapters = await client.chapters(book, consent: true);
-  final entry = await shelf?.load(client.source, book);
+    OnlineNovel book, {OnlineShelfStore? shelf, ReadingGrant? grant,
+    bool resume = false}) async {
+  if (resume) {
+    if (grant == null) throw const ReadingAccessRequired();
+    final books = await grant.request(client.source, () => context.mounted,
+      () => client.books(consent: true));
+    if (books.where((b) => sameOnlineEdition(b, book)).length != 1) {
+      throw const FormatException('Saved edition unavailable. Progress kept. / 原版本不可用，已保留进度。');
+    }
+  }
+  if (grant == null && (!await _consent(context, book.chaptersUrl) || !context.mounted)) return;
+  final chapters = grant == null ? await client.chapters(book, consent: true) :
+    await grant.request(client.source, () => context.mounted, () => client.chapters(book, consent: true));
+  final entry = grant == null ? await shelf?.load(client.source, book) :
+      await shelf?.loadExact(client.source, book);
   if (!context.mounted) return;
   await Navigator.of(context).push<void>(MaterialPageRoute(
     builder: (_) => OnlineChaptersPage(client: client, book: book,
-      chapters: chapters, shelf: shelf, entry: entry),
+      chapters: chapters, shelf: shelf, entry: entry, grant: grant,
+      initialChapter: resume && entry?.chapterId != null ? resumeChapter(entry!, chapters) : null),
   ));
 }
 
 /// Online books have independent source IDs and are never imported as local TXT.
 class OnlineNovelPage extends StatefulWidget {
-  const OnlineNovelPage({super.key, required this.client, this.shelf});
+  const OnlineNovelPage({super.key, required this.client, this.shelf, this.grant});
+  final ReadingGrant? grant;
   final OnlineShelfStore? shelf;
   final OnlineNovelClient client;
 
@@ -53,10 +67,13 @@ class _OnlineNovelPageState extends State<OnlineNovelPage> {
   String? _error;
 
   Future<void> _load() async {
-    if (!await _consent(context, widget.client.source.catalogUrl) || !mounted) return;
+    final grant = widget.grant;
+    if (grant == null && (!await _consent(context, widget.client.source.catalogUrl) || !mounted)) return;
     setState(() { _busy = true; _error = null; });
     try {
-      final books = await widget.client.books(consent: true);
+      final books = grant == null ? await widget.client.books(consent: true) :
+        await grant.request(widget.client.source, () => mounted,
+          () => widget.client.books(consent: true));
       if (mounted) setState(() => _books = books);
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
@@ -68,7 +85,7 @@ class _OnlineNovelPageState extends State<OnlineNovelPage> {
   Future<void> _open(OnlineNovel book) async {
     setState(() { _busy = true; _error = null; });
     try {
-      await openOnlineBook(context, widget.client, book, shelf: widget.shelf);
+      await openOnlineBook(context, widget.client, book, shelf: widget.shelf, grant: widget.grant);
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
     } finally {
@@ -108,7 +125,8 @@ class _OnlineNovelPageState extends State<OnlineNovelPage> {
 class OnlineChaptersPage extends StatefulWidget {
   const OnlineChaptersPage({super.key, required this.client,
     required this.book, required this.chapters, this.shelf, this.entry,
-    this.initialChapter, this.loadSources, this.createClient});
+    this.initialChapter, this.loadSources, this.createClient, this.grant});
+  final ReadingGrant? grant;
   final OnlineShelfStore? shelf;
   final OnlineShelfEntry? entry;
   final OnlineNovelClient client;
@@ -225,8 +243,10 @@ class _OnlineChaptersPageState extends State<OnlineChaptersPage> {
       notice('No configured alternate sources are available.', '没有可用的其他已配置书源。');
       return;
     }
-    final sources = await (load != null ? load() :
-      NovelCatalogStore(shelf!.directory.parent).load());
+    final session = widget.grant;
+    final access = await session?.store.access();
+    final sources = access != null ? access.enabled.where(access.canRead).toList() :
+      await (load != null ? load() : NovelCatalogStore(shelf!.directory.parent).load());
     if (!readerContext.mounted) return;
     final available = sources.where((source) =>
       source.key != widget.client.source.key &&
@@ -249,10 +269,15 @@ class _OnlineChaptersPageState extends State<OnlineChaptersPage> {
         ],
       ),
     );
-    if (source == null || !readerContext.mounted ||
-        !await _consent(readerContext, source.catalogUrl) || !readerContext.mounted) return;
+    if (source == null || !readerContext.mounted) return;
+    final grant = session == null ? null : await ReadingGrant.open(session.store, source);
+    if (grant == null &&
+        (!await _consent(readerContext, source.catalogUrl) || !readerContext.mounted)) {
+      return;
+    }
     final client = widget.createClient?.call(source) ?? OnlineNovelClient(source);
-    final books = (await client.books(consent: true))
+    final books = (grant == null ? await client.books(consent: true) :
+      await grant.request(client.source, () => readerContext.mounted, () => client.books(consent: true)))
       .where((candidate) => matchesNovelWork(book, candidate)).toList();
     if (!readerContext.mounted) return;
     if (books.isEmpty) {
@@ -272,22 +297,28 @@ class _OnlineChaptersPageState extends State<OnlineChaptersPage> {
         ],
       ),
     );
-    if (candidate == null || !readerContext.mounted ||
-        !await _consent(readerContext, candidate.chaptersUrl) || !readerContext.mounted) return;
-    final chapters = await client.chapters(candidate, consent: true);
+    if (candidate == null || !readerContext.mounted) return;
+    if (grant == null &&
+        (!await _consent(readerContext, candidate.chaptersUrl) || !readerContext.mounted)) {
+      return;
+    }
+    final chapters = grant == null ? await client.chapters(candidate, consent: true) :
+      await grant.request(client.source, () => readerContext.mounted,
+        () => client.chapters(candidate, consent: true));
     if (!readerContext.mounted) return;
     if (chapters.isEmpty) {
       notice('The alternate source has no chapters.', '其他书源暂无章节。');
       return;
     }
-    final entry = await shelf?.load(source, candidate);
+    final entry = grant == null ? await shelf?.load(source, candidate) :
+      await shelf?.loadExact(source, candidate);
     if (!readerContext.mounted) return;
     final match = matchingNovelChapter(current, chapters);
     // No cross-source page copying: a target book resumes only its own progress.
     // If a chapter cannot be verified, the destination TOC allows manual choice.
     await Navigator.of(readerContext).push<void>(MaterialPageRoute(
       builder: (_) => OnlineChaptersPage(client: client, book: candidate,
-        chapters: chapters, shelf: shelf, entry: entry, initialChapter: match,
+        chapters: chapters, shelf: shelf, entry: entry, initialChapter: match, grant: grant,
         loadSources: widget.loadSources, createClient: widget.createClient),
     ));
   }
@@ -298,11 +329,18 @@ class _OnlineChaptersPageState extends State<OnlineChaptersPage> {
     try {
       while (mounted && index >= 0 && index < widget.chapters.length) {
         final current = widget.chapters[index];
-        if (!await _consent(context, current.textUrl) || !mounted) break;
-        final pages = await widget.client.readChapter(current, consent: true);
+        final grant = widget.grant;
+        if (grant == null && (!await _consent(context, current.textUrl) || !mounted)) break;
+        final pages = grant == null ? await widget.client.readChapter(current, consent: true) :
+          await grant.request(widget.client.source, () => mounted,
+            () => widget.client.readChapter(current, consent: true));
         if (!mounted) break;
-        final initial = _entry.chapterId == current.id
-          ? _entry.page.clamp(0, pages.length - 1).toInt() : 0;
+        final initial = _entry.chapterId == current.id ? _entry.page : 0;
+        if (initial >= pages.length) {
+          setState(() => _error = _label(context, 'Saved page unavailable. Progress kept.',
+            '原页码已不可用，已保留进度。'));
+          break;
+        }
         await _save(_entry.copyWith(chapterId: current.id, page: initial));
         if (!mounted) break;
         final shift = await Navigator.of(context).push<int>(MaterialPageRoute(
@@ -338,6 +376,9 @@ class _OnlineChaptersPageState extends State<OnlineChaptersPage> {
         ListTile(leading: const Icon(Icons.history),
           title: Text(_label(context, 'Copy progress from Classics 1.0.0', '复制公版经典 1.0.0 的进度')),
           onTap: _busy ? null : () => _copyPrevious(offer)),
+      if (_entry.chapterId != null && resumeChapter(_entry, widget.chapters) == null)
+        Text(_label(context, 'Saved chapter missing. Select a chapter to continue.',
+          '上次章节已不存在，请从目录选择章节。')),
       if (widget.chapters.isEmpty) Text(_label(context, 'No chapters', '暂无章节')),
       for (final chapter in widget.chapters)
         ListTile(leading: const Icon(Icons.article_outlined), title: Text(chapter.title),

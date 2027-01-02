@@ -18,15 +18,17 @@ class FixtureCatalog extends NovelCatalogStore {
   final List<NovelSourceDescriptor> sources;
   final List<NovelSourceDescriptor>? approved;
   bool enabled = true;
+  bool readingAllowed = false;
   int version = 1;
   @override
   Future<NovelAccess> access() async => NovelAccess(sources, {
     if (enabled) for (final s in approved ?? sources)
-      NovelAccess.fingerprint(s): '${NovelAccess.fingerprint(s)}-$version',
+      NovelAccess.fingerprint(s): '${readingAllowed ? 'read:' : ''}${NovelAccess.fingerprint(s)}-$version',
   });
   @override
-  Future<void> setEnabled(NovelSourceDescriptor source, bool value) async {
+  Future<void> setEnabled(NovelSourceDescriptor source, bool value, {bool reading = false}) async {
     enabled = value;
+    readingAllowed = reading;
     version++;
   }
   @override
@@ -105,7 +107,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: NovelCatalogPage(store: catalog)));
     await tester.pumpAndSettle();
     for (final action in ['Cancel', 'Enable']) {
-      await tester.tap(find.text('Enable discovery: First'));
+      await tester.tap(find.text('Enable source: First'));
       await tester.pumpAndSettle();
       expect(find.textContaining('OPDS endpoints'), findsOneWidget);
       expect(find.textContaining('example.org/rights'), findsWidgets);
@@ -113,9 +115,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(catalog.enabled, action == 'Enable');
     }
-    await tester.tap(find.text('Revoke discovery: First'));
+    await tester.tap(find.text('Revoke access: First'));
     await tester.pumpAndSettle();
     expect(catalog.enabled, isFalse);
+  });
+
+  testWidgets('legacy discovery requires an explicit upgrade for reading', (tester) async {
+    final catalog = FixtureCatalog([descriptor('First')]);
+    await tester.pumpWidget(MaterialApp(home: NovelCatalogPage(store: catalog)));
+    await tester.pumpAndSettle();
+    for (final action in ['Cancel', 'Enable']) {
+      await tester.tap(find.text('Enable reading'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('open TXT'), findsOneWidget);
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+      expect(catalog.readingAllowed, action == 'Enable');
+      expect(catalog.enabled, isTrue);
+    }
+    expect(find.text('Enable reading'), findsNothing);
   });
 
   testWidgets('ungranted discovery and submitted search stay offline', (tester) async {

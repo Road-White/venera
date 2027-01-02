@@ -73,6 +73,17 @@ class OnlineShelfEntry {
   }
 }
 
+/// An explicit chapter tap bypasses this default. A missing chapter is
+/// never an instruction to restart the book and overwrite the saved page.
+OnlineChapter? resumeChapter(OnlineShelfEntry entry, List<OnlineChapter> chapters) {
+  if (entry.chapterId == null) return chapters.firstOrNull;
+  return chapters.where((chapter) => chapter.id == entry.chapterId).singleOrNull;
+}
+
+bool sameOnlineEdition(OnlineNovel a, OnlineNovel b) =>
+    a.id == b.id && a.title == b.title && a.author == b.author &&
+    a.chaptersUrl == b.chaptersUrl && a.canonicalWorkId == b.canonicalWorkId;
+
 /// Metadata only: no chapter text, token, or automatic requests are stored.
 class OnlineShelfStore {
   OnlineShelfStore(Directory novelDirectory)
@@ -83,14 +94,25 @@ class OnlineShelfStore {
   File _file(OnlineShelfEntry entry) =>
     File(FilePath.join(directory.path, '${entry.id}.json'));
 
-  Future<OnlineShelfEntry> load(NovelSourceDescriptor source, OnlineNovel book) async {
+  Future<OnlineShelfEntry> load(NovelSourceDescriptor source, OnlineNovel book) =>
+      _load(source, book, exact: false);
+
+  /// Automatic access cannot silently apply saved progress to a new edition
+  /// with a recycled ID. Keep the legacy metadata-refresh API independent.
+  Future<OnlineShelfEntry> loadExact(NovelSourceDescriptor source, OnlineNovel book) =>
+      _load(source, book, exact: true);
+
+  Future<OnlineShelfEntry> _load(NovelSourceDescriptor source, OnlineNovel book,
+      {required bool exact}) async {
     final initial = OnlineShelfEntry(sourceKey: source.key, origin: source.catalogUrl,
       book: book);
     final file = _file(initial);
     if (!await file.exists()) return initial;
     final saved = await _read(file);
     if (saved.id != initial.id) throw const FormatException('Online shelf identity mismatch');
-    // Keep the live source's current title, author and TOC URL; preserve progress.
+    if (exact && !sameOnlineEdition(saved.book, book)) {
+      throw const FormatException('Saved edition changed. Progress kept.');
+    }
     return OnlineShelfEntry(sourceKey: initial.sourceKey, origin: initial.origin,
       book: book, chapterId: saved.chapterId, page: saved.page, favorite: saved.favorite);
   }

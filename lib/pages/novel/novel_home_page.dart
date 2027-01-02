@@ -32,7 +32,7 @@ Future<void> _open(BuildContext context, NovelStore store,
     }
     final chosen = await preferredEdition(result, matches, access, OnlineShelfStore(store.directory));
     if (context.mounted && ModalRoute.of(context)?.isCurrent == true) {
-      await openNovelDetail(context, chosen, store: store);
+      await openNovelDetail(context, chosen, store: store, catalog: catalog);
     }
   } catch (_) {
     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(

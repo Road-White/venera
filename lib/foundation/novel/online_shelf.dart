@@ -106,13 +106,10 @@ class OnlineShelfStore {
       {required bool exact}) async {
     final initial = OnlineShelfEntry(sourceKey: source.key, origin: source.catalogUrl,
       book: book);
-    final file = _file(initial);
-    if (!await file.exists()) return initial;
-    final saved = await _read(file);
+    final saved = exact ? await lookupExact(source, book) :
+        (await _file(initial).exists() ? await _read(_file(initial)) : null);
+    if (saved == null) return initial;
     if (saved.id != initial.id) throw const FormatException('Online shelf identity mismatch');
-    if (exact && !sameOnlineEdition(saved.book, book)) {
-      throw const FormatException('Saved edition changed. Progress kept.');
-    }
     return OnlineShelfEntry(sourceKey: initial.sourceKey, origin: initial.origin,
       book: book, chapterId: saved.chapterId, page: saved.page, favorite: saved.favorite);
   }
@@ -155,6 +152,31 @@ class OnlineShelfStore {
     _pending = result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
     return result;
   }
+
+  /// Unlike loadExact, absence never produces an unsaved placeholder.
+  Future<OnlineShelfEntry?> lookupExact(NovelSourceDescriptor source, OnlineNovel book) =>
+      _persisted(source, book);
+
+  Future<OnlineShelfEntry?> _persisted(NovelSourceDescriptor source, OnlineNovel book) async {
+    final parent = await FileSystemEntity.type(directory.path, followLinks: false);
+    if (parent == FileSystemEntityType.notFound) return null;
+    if (parent != FileSystemEntityType.directory) throw const FormatException('Invalid shelf');
+    final file = _file(OnlineShelfEntry(sourceKey: source.key, origin: source.catalogUrl, book: book));
+    final type = await FileSystemEntity.type(file.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return null;
+    if (type != FileSystemEntityType.file) throw const FormatException('Invalid shelf file');
+    final saved = await _read(file);
+    if (!sameOnlineEdition(saved.book, book)) throw const FormatException('Saved edition changed');
+    return saved;
+  }
+
+  /// Serialize the check AND creation with progress/favorite writes. Never
+  /// rewrite an existing entry using stale data held by a details page.
+  Future<void> ensureAdded(NovelSourceDescriptor source, OnlineNovel book) =>
+      _serialize(() async {
+        if (await _persisted(source, book) != null) return;
+        await _write(OnlineShelfEntry(sourceKey: source.key, origin: source.catalogUrl, book: book));
+      });
 
   Future<void> save(OnlineShelfEntry entry) => _serialize(() => _write(entry));
 

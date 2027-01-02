@@ -305,7 +305,9 @@ def run_integrated_novel_test(out, ref):
     tap_label(out, "new-20-contents", "Table of contents, Collapsed")
     wait_label(out, "new-23-chapter", "CI Switch One")
     tap_label(out, "new-18-add", "Add to bookshelf")
-    wait_label(out, "new-19-added", "Added to bookshelf")
+    added = wait_label(out, "new-19-added", "Added to bookshelf")
+    if added.get("enabled") != "false" or added.get("clickable") == "true":
+        raise AssertionError("Saved book still offers a repeat Add action")
     shot(out, "novel-book-detail")
     tap_label(out, "new-24-start-reading", "Start reading")
     wait_label(out, "new-26-body", "Original synthetic first chapter for integration testing.")

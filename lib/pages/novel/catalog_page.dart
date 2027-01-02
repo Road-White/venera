@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:venera/pages/novel/novel_widgets.dart';
 import 'package:venera/foundation/novel/catalog.dart';
 import 'package:venera/foundation/novel/opds_preview.dart';
+import 'package:venera/foundation/novel/opds_shelf.dart';
 import 'package:venera/foundation/novel/store.dart';
 import 'package:venera/foundation/novel/online.dart';
 import 'package:venera/foundation/novel/online_shelf.dart';
@@ -496,11 +497,15 @@ class _OpdsPreviewPageState extends State<OpdsPreviewPage> {
     setState(() => _busy = true);
     try {
       final loader = widget.importLoader;
-      final imported = loader == null
-          ? await importOpdsText(widget.source, book, store, consent: true)
-          : await loader(book);
+      final result = loader == null
+          ? await OpdsShelf(store).obtain(widget.source, book,
+              () => importOpdsText(widget.source, book, store, consent: true))
+          : (book: await loader(book), linked: true);
+      final imported = result.book;
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(_label(context, 'Imported ${imported.title}', '已导入《${imported.title}》')),
+        content: Text(result.linked
+          ? _label(context, 'Imported ${imported.title}', '已导入《${imported.title}》')
+          : _label(context, 'Imported. Open from Bookshelf. Link not saved.', '已导入，关联保存失败，请从书架打开。')),
       ));
     } catch (error) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(

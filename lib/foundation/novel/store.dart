@@ -197,6 +197,23 @@ class NovelStore {
     }
   }
 
+  /// Validate both files before treating an OPDS mapping as a local book.
+  Future<NovelBook> verifiedBook(String id) async {
+    final metadata = _file(id, 'json');
+    final body = _file(id, 'txt');
+    for (final file in [metadata, body]) {
+      if (await FileSystemEntity.type(file.path, followLinks: false) != FileSystemEntityType.file ||
+          await file.length() > maxBytes) {
+        throw const FormatException('Missing or invalid local book');
+      }
+    }
+    final saved = await _readMetadata(metadata);
+    if (saved.page < 0 || sha256.convert(await body.readAsBytes()).toString() != id) {
+      throw const FormatException('Invalid local book');
+    }
+    return saved;
+  }
+
   Future<List<String>> readPages(NovelBook book) async =>
       paginateNovel(await _file(book.id, 'txt').readAsString());
 

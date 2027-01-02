@@ -42,6 +42,22 @@ are stored atomically in a separate `catalog/index.json` below the novel data
 directory. Invalid re-imports leave the previous catalog unchanged. Disabled
 sources remain disabled, and active entries alone do not permit networking.
 
+## Home discovery and submitted searches
+
+In **Source management**, choose **Enable discovery** for each reviewed
+chapter-json or OPDS 2 source. Review its host and terms first. Import alone
+does not enable it. **Revoke discovery** stops future home requests without
+removing books. A local, device-only grant is tied to the full descriptor.
+Replacing it with changed metadata or removing and re-importing it requires
+new approval. Expired reviews cannot be used.
+
+Home fetches metadata for the selected enabled tab, with manual refresh and
+cancel. Submitting a search (including selecting a history entry) queries all
+enabled sources, up to four at a time. Supported OPDS 2 endpoints receive the
+submitted keywords. Other catalogs are filtered locally. Typing sends nothing.
+Cancel or revoke discards late results but cannot recall a request already sent.
+This grant does not authorize chapter lists, text downloads or reading.
+
 ## OPDS 2 one-page metadata preview
 
 Only a reviewed `active` source in `opds2` format offers the preview action.

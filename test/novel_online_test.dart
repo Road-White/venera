@@ -35,6 +35,8 @@ class MemoryCatalog extends NovelCatalogStore {
   @override
   Future<List<NovelSourceDescriptor>> load({DateTime? today}) async => entries;
   @override
+  Future<NovelAccess> access() async => NovelAccess(await load(), const {});
+  @override
   Future<void> replace(List<int> bytes, {DateTime? today}) async {
     entries = decodeNovelCatalog(bytes, today: today ?? date);
   }

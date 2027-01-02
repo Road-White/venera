@@ -27,6 +27,7 @@ class NovelCatalogPage extends StatefulWidget {
 }
 
 class _NovelCatalogPageState extends State<NovelCatalogPage> {
+  NovelAccess _access = const NovelAccess([], {});
   var _sources = <NovelSourceDescriptor>[];
   bool _busy = true;
   bool _confirmingRemoval = false;
@@ -43,12 +44,47 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
 
   Future<void> _load() async {
     try {
-      final sources = await widget.store.load();
-      if (mounted) setState(() { _sources = sources; _error = null; });
+      final access = await widget.store.access();
+      if (mounted) setState(() { _access = access; _sources = access.sources; _error = null; });
     } catch (error) {
       if (mounted) setState(() { _sources = []; _error = error.toString(); });
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _toggle(NovelSourceDescriptor source) async {
+    final enable = !_access.allows(source);
+    if (enable) {
+      final scope = _label(context,
+        'Enable only if authorized. This device will remember your choice and automatically fetch metadata on discovery and submitted searches. Supported OPDS endpoints receive submitted search terms. Reading text requires separate confirmation. Revoke here at any time.',
+        '请仅在有权访问时启用。本机将记住选择，进入发现或提交搜索时自动获取书目。支持搜索的 OPDS 接口将收到提交的关键词。读取正文仍需另行确认，可随时在此撤销授权。');
+      final confirmed = await showDialog<bool>(context: context, builder: (ctx) =>
+        AlertDialog(
+          title: Text(_label(ctx, 'Enable discovery and search?', '启用发现与搜索？')),
+          content: SingleChildScrollView(child: Text(
+            '${source.name} · ${source.catalogUrl.host}\n${source.catalogUrl}\n\n'
+            '${_label(ctx, "Rights and terms", "授权及条款")}\n${source.rightsUrl}\n\n'
+            '$scope')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false),
+              child: Text(_label(ctx, 'Cancel', '取消'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true),
+              child: Text(_label(ctx, 'Enable', '确认启用'))),
+          ],
+        ));
+      if (!mounted || confirmed != true) return;
+    }
+    setState(() => _busy = true);
+    try {
+      await widget.store.setEnabled(source, enable);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_label(context, 'Could not update access. Please retry.', '授权更新失败，请重试。'))));
+      }
+    } finally {
+      if (mounted) await _load();
     }
   }
 
@@ -272,8 +308,8 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
       padding: const EdgeInsets.all(12),
       children: [
         Text(_label(context,
-          'Importing descriptors does not connect to any source. Reviewed sources can be browsed online after confirmation.',
-          '导入配置不会连接任何来源。已复核的来源可以在确认后在线浏览。')),
+          'Importing descriptors does not connect to any source. Enable reviewed sources individually for automatic discovery and submitted searches.',
+          '导入配置不会连接任何来源。逐个启用已复核的书源后，发现页自动加载书目，提交搜索时查询已启用的书源。')),
         if (_busy && !_confirmingRemoval) const LinearProgressIndicator(),
         if (_error != null) Text(_error!),
         if (_actionError != null) Padding(
@@ -311,6 +347,14 @@ class _NovelCatalogPageState extends State<NovelCatalogPage> {
                       icon: const Icon(Icons.delete_outline),
                     ),
                   ]),
+                  if (source.canAccess() && ['chapter-json', 'opds2'].contains(source.format))
+                    TextButton.icon(
+                      onPressed: _busy ? null : () => _toggle(source),
+                      icon: Icon(_access.allows(source) ? Icons.check_circle : Icons.public),
+                      label: Text(_access.allows(source)
+                        ? _label(context, 'Revoke discovery: ${source.name}', '撤销发现与搜索授权：${source.name}')
+                        : _label(context, 'Enable discovery: ${source.name}', '启用发现与搜索：${source.name}')),
+                    ),
                   Text('${source.key} · ${source.format} · v${source.version}'),
                   Text(source.status == 'disabled'
                     ? _label(context, 'Disabled', '已禁用')

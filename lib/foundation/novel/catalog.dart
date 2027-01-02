@@ -1,5 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:venera/utils/io.dart' show FilePath, writeStringAtomic;
 
@@ -161,6 +164,27 @@ String? novelCatalogConflict(List<NovelSourceDescriptor> existing,
   return null;
 }
 
+/// A local grant belongs to one canonical descriptor and one enable action.
+/// Its random revision prevents a late result surviving revoke + re-enable.
+class NovelAccess {
+  const NovelAccess(this.sources, this.grants);
+  final List<NovelSourceDescriptor> sources;
+  final Map<String, String> grants;
+
+  static String fingerprint(NovelSourceDescriptor source) =>
+      sha256.convert(utf8.encode(jsonEncode(source.toJson()))).toString();
+
+  String? revision(NovelSourceDescriptor source) =>
+      source.canAccess() && (source.format == 'chapter-json' || source.format == 'opds2')
+          ? grants[fingerprint(source)] : null;
+
+  bool allows(NovelSourceDescriptor source) => revision(source) != null;
+  List<NovelSourceDescriptor> get enabled => sources.where(allows).toList();
+
+  bool retains(NovelAccess previous, NovelSourceDescriptor source) =>
+      allows(source) && revision(source) == previous.revision(source);
+}
+
 /// Catalog storage is separate from the book database. Replacement is atomic,
 /// and rejected inputs leave the last successfully imported catalog unchanged.
 class NovelCatalogStore {
@@ -195,6 +219,59 @@ class NovelCatalogStore {
     return _decodeNovelCatalog(await file.readAsBytes(), today: today,
         allowExpiredForDisplay: true);
   }
+
+  File get _accessFile => File(FilePath.join(file.parent.path, 'access-v1.json'));
+  static const _accessLimit = 24 * 1024;
+
+  String _encode(Map<String, String> grants) => jsonEncode({
+    'version': 1, 'grants': grants,
+    'checksum': sha256.convert(utf8.encode(jsonEncode(grants))).toString(),
+  });
+
+  Future<Map<String, String>> _readGrants(List<NovelSourceDescriptor> sources) async {
+    final access = _accessFile;
+    if (!await access.exists() || await access.length() > _accessLimit) return {};
+    try {
+      final text = utf8.decode(await access.readAsBytes());
+      final data = jsonDecode(text);
+      if (data is! Map || data['grants'] is! Map) return {};
+      final raw = data['grants'] as Map;
+      if (raw.length > _maxSources || raw.values.any((v) =>
+          v is! String || !RegExp(r'^[a-f0-9]{32}$').hasMatch(v))) {
+        return {};
+      }
+      final grants = Map<String, String>.from(raw);
+      if (_encode(grants) != text) return {};
+      final valid = sources.where((s) => s.canAccess()).map(NovelAccess.fingerprint).toSet();
+      grants.removeWhere((key, _) => !valid.contains(key));
+      return grants;
+    } on FormatException {
+      return {};
+    }
+  }
+
+  Future<NovelAccess> access() => _mutate(() async {
+    final sources = await load();
+    return NovelAccess(sources, await _readGrants(sources));
+  });
+
+  Future<void> setEnabled(NovelSourceDescriptor selected, bool enabled) => _mutate(() async {
+    final sources = await load();
+    final id = NovelAccess.fingerprint(selected);
+    final grants = await _readGrants(sources);
+    if (enabled) {
+      if (!selected.canAccess() || !['chapter-json', 'opds2'].contains(selected.format) ||
+          !sources.any((s) => NovelAccess.fingerprint(s) == id)) {
+        throw const FormatException('Source changed or unavailable');
+      }
+      final random = Random.secure();
+      grants[id] = List.generate(16, (_) =>
+        random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+    } else {
+      grants.remove(id);
+    }
+    await writeStringAtomic(_accessFile.path, _encode(grants));
+  });
 
   Future<void> replace(List<int> bytes, {DateTime? today}) => _mutate(() async {
     final sources = decodeNovelCatalog(bytes, today: today);
@@ -242,6 +319,20 @@ class NovelCatalogStore {
     _decodeNovelCatalog(utf8.encode(encoded), today: today,
         allowExpiredForDisplay: preserveExpired);
     await file.parent.create(recursive: true);
+    // Prune before committing the catalog. Even a crash between renames can
+    // only lose consent, never transfer it to a removed/re-imported source.
+    if (await _accessFile.exists()) {
+      Map<String, String> grants;
+      try {
+        grants = await _readGrants(await load(today: today));
+      } on FormatException {
+        // A fresh replacement can repair a damaged catalog, never its consent.
+        grants = {};
+      }
+      final retained = sources.map(NovelAccess.fingerprint).toSet();
+      grants.removeWhere((id, _) => !retained.contains(id));
+      await writeStringAtomic(_accessFile.path, _encode(grants));
+    }
     await writeStringAtomic(file.path, encoded);
   }
 }
